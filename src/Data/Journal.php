@@ -163,6 +163,14 @@ final class Journal
         return $events;
     }
 
+    // Empties the journal. One line stays to say that it was done and by whom: the journal is
+    // also where wrong passwords and changed settings are looked up.
+    public static function clear(): void
+    {
+        self::change(function (array $lines) { return array(); });
+        self::add('data', 'Журнал очищен'.self::by());
+    }
+
     private static function lines(): array
     {
         $text = (string)@file_get_contents(self::file());
