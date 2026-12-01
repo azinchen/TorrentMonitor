@@ -9,6 +9,11 @@ namespace TorrentMonitor\Http;
 // the original request directly. This also covers POST requests (login) and downloading
 // torrent files, which do not go through the solver's browser. If the direct retry still
 // hits the challenge (the solver has a different IP), the solver's own response is used.
+//
+// Redirects are followed here, not by libcurl: newer versions of it stop sending the cookies of
+// a request once the redirect leads to another host, and a tracker that keeps its torrent files
+// on a host of their own (nnmclub.to -> bulk.nnmclub.to) then answers without the file. Cookies,
+// the Cloudflare ones too, go along to another host of the same site and nowhere else.
 final class Client
 {
     private string $userAgent;
@@ -259,6 +264,9 @@ final class Client
         return $start;
     }
 
+    //how many redirects of one request are followed
+    const REDIRECTS = 5;
+
     private function transfer(array $requests): array
     {
         $responses = array();
@@ -266,6 +274,9 @@ final class Client
         $headers = array();
         $started = array();
         $sent = array();
+        //redirects followed so far, and where the headers of the answer being received begin
+        $hops = array();
+        $from = array();
 
         $queue = array_keys($requests);
         $active = array();
@@ -279,12 +290,15 @@ final class Client
             $site[$key] = $request->tracker !== NULL ? $request->tracker : $request->host();
         $busy = array();
 
-        $start = function () use (&$queue, &$active, &$handles, &$headers, &$started, &$sent, &$busy, $site, $requests, $multi) {
+        $start = function () use (&$queue, &$active, &$handles, &$headers, &$started, &$sent, &$busy, &$from, &$requests, $site, $multi) {
             foreach (self::startable($queue, $site, $busy, count($active), $this->concurrency, $this->sites) as $key)
             {
                 unset($queue[array_search($key, $queue, TRUE)]);
                 $busy[$site[$key]] = (isset($busy[$site[$key]]) ? $busy[$site[$key]] : 0) + 1;
-                $headers[$key] = '';
+                //the headers of a chain of redirects are kept together: a cookie may be set on the way
+                if ( ! isset($headers[$key]))
+                    $headers[$key] = '';
+                $from[$key] = strlen($headers[$key]);
                 $handles[$key] = $this->handle($requests[$key], $headers[$key], $sent[$key]);
                 $started[$key] = microtime(TRUE);
                 $active[spl_object_id($handles[$key])] = $key;
@@ -308,26 +322,48 @@ final class Client
                 unset($active[spl_object_id($ch)]);
                 $busy[$site[$key]]--;
 
+                $request = $requests[$key];
+                $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                $error = $info['result'] === CURLE_OK ? '' : (curl_error($ch) ?: 'curl error '.$info['result']);
+                $errno = (int)$info['result'];
+                $body = (string)curl_multi_getcontent($ch);
+                curl_multi_remove_handle($multi, $ch);
+                unset($handles[$key]);
+
+                $this->log(sprintf('%s %s -> %s, %d байт, %.2f с', $request->method, $this->shown($request),
+                    $error !== '' ? $this->shownError($request, $error) : $status, strlen($body), microtime(TRUE) - $started[$key]));
+
+                $location = $request->follow && $error === '' && in_array($status, array(301, 302, 303, 307, 308), TRUE)
+                    ? self::location(substr($headers[$key], $from[$key])) : NULL;
+                if ($location !== NULL)
+                {
+                    $hops[$key] = (isset($hops[$key]) ? $hops[$key] : 0) + 1;
+                    if ($hops[$key] <= self::REDIRECTS)
+                    {
+                        $requests[$key] = $request->redirected($location, $status);
+                        array_unshift($queue, $key);
+                        $start();
+                        continue;
+                    }
+                    //as libcurl reports it
+                    $error = 'Maximum ('.self::REDIRECTS.') redirects followed';
+                    $errno = 47;
+                }
+
                 $response = new Response();
-                $response->status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                $response->status = $status;
                 $response->headers = $headers[$key];
                 $response->cookies = Cookies::fromHeaders($headers[$key]);
-                $response->error = $info['result'] === CURLE_OK ? '' : (curl_error($ch) ?: 'curl error '.$info['result']);
-                $response->errno = (int)$info['result'];
-                $response->proxy = $this->proxyFor($requests[$key]);
+                $response->error = $error;
+                $response->errno = $errno;
+                $response->proxy = $this->proxyFor($request);
                 $response->sentClearance = $sent[$key];
-                $body = (string)curl_multi_getcontent($ch);
-                $charset = $requests[$key]->charset;
+                $charset = $request->charset;
                 if ($charset !== NULL && $body !== '' && ! mb_check_encoding($body, 'UTF-8'))
                     $body = \TorrentMonitor\Text::toUtf8($body, $charset);
                 $response->body = $body;
                 $responses[$key] = $response;
 
-                $this->log(sprintf('%s %s -> %s, %d байт, %.2f с', $requests[$key]->method, $this->shown($requests[$key]),
-                    $response->error !== '' ? $this->shownError($requests[$key], $response->error) : $response->status, strlen($body), microtime(TRUE) - $started[$key]));
-
-                curl_multi_remove_handle($multi, $ch);
-                unset($handles[$key]);
                 $start();
             }
 
@@ -339,6 +375,30 @@ final class Client
         return $responses;
     }
 
+    //where a redirect leads: the last Location among the headers of one answer; NULL if there is none
+    private static function location(string $headers): ?string
+    {
+        if ( ! preg_match_all('/^Location:[ \t]*(\S.*?)[ \t]*\r?$/mi', $headers, $m))
+            return NULL;
+        return end($m[1]);
+    }
+
+    // What passed the Cloudflare challenge for the host. A challenge is passed for a site as a whole:
+    // a host that has nothing of its own (bulk.nnmclub.to) goes by what the site (nnmclub.to) has.
+    private function clearanceFor(string $host): ?array
+    {
+        if ($this->clearance === NULL)
+            return NULL;
+        $labels = filter_var($host, FILTER_VALIDATE_IP) !== FALSE ? array($host) : explode('.', $host);
+        for ($i = 0; $i == 0 || count($labels) - $i >= 2; $i++)
+        {
+            $known = $this->clearance->get(implode('.', array_slice($labels, $i)));
+            if ($known !== NULL)
+                return $known;
+        }
+        return NULL;
+    }
+
     /** @return \CurlHandle */
     private function handle(Request $request, string &$headers, &$sentClearance)
     {
@@ -347,7 +407,7 @@ final class Client
         $sentClearance = NULL;
         if ( ! $request->plain && $this->clearance !== NULL)
         {
-            $known = $this->clearance->get($request->host());
+            $known = $this->clearanceFor($request->host());
             if ($known !== NULL)
             {
                 // Cloudflare cookies are valid only together with the User-Agent of the browser that passed the challenge
@@ -365,8 +425,8 @@ final class Client
             CURLOPT_ENCODING       => '',
             CURLOPT_CONNECTTIMEOUT => min(10, $request->timeout !== NULL ? $request->timeout : $this->timeout),
             CURLOPT_TIMEOUT        => $request->timeout !== NULL ? $request->timeout : $this->timeout,
-            CURLOPT_FOLLOWLOCATION => $request->follow,
-            CURLOPT_MAXREDIRS      => 5,
+            //redirects are followed in transfer()
+            CURLOPT_FOLLOWLOCATION => FALSE,
             CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$headers) {
                 $headers .= $line;
                 return strlen($line);

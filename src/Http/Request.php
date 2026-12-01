@@ -93,6 +93,60 @@ final class Request
             .(isset($parts['port']) ? ':'.$parts['port'] : '');
     }
 
+    // The request that follows this one when the site answers with a redirect to $location.
+    // As a browser does: a form sent with POST is not sent again after 301, 302 and 303. Cookies
+    // and the password go along only to a host of the same site.
+    public function redirected(string $location, int $status): self
+    {
+        $next = clone $this;
+        $next->url = self::resolve($this->url, $location);
+        if (($status == 303 && $this->method != 'GET' && $this->method != 'HEAD') || ($status != 307 && $status != 308 && $this->method == 'POST'))
+        {
+            $next->method = 'GET';
+            $next->body = NULL;
+            $next->headers = array_values(array_filter($next->headers, function ($h) { return ! preg_match('/^Content-(Type|Length):/i', $h); }));
+        }
+        if ( ! self::sameSite($this->host(), $next->host()))
+        {
+            $next->cookie = '';
+            $next->auth = NULL;
+            $next->headers = array_values(array_filter($next->headers, function ($h) { return ! preg_match('/^(Cookie|Authorization):/i', $h); }));
+        }
+        return $next;
+    }
+
+    // Whether two hosts belong to one site: the same host, with or without www, or one is a part
+    // of the other (nnmclub.to and bulk.nnmclub.to). Two hosts that only share an ending are not.
+    public static function sameSite(string $a, string $b): bool
+    {
+        $a = preg_replace('/^www\./', '', strtolower($a));
+        $b = preg_replace('/^www\./', '', strtolower($b));
+        if ($a === '' || $b === '')
+            return FALSE;
+        return $a === $b || substr($a, -strlen($b) - 1) === '.'.$b || substr($b, -strlen($a) - 1) === '.'.$a;
+    }
+
+    //the address a Location header means when it is met at $base
+    public static function resolve(string $base, string $location): string
+    {
+        $location = preg_replace('/#.*$/s', '', trim($location));
+        if (preg_match('~^[a-z][a-z0-9+.\-]*://~i', $location))
+            return $location;
+        $parts = parse_url($base);
+        $scheme = isset($parts['scheme']) ? $parts['scheme'] : 'http';
+        $origin = $scheme.'://'.(isset($parts['host']) ? $parts['host'] : '').(isset($parts['port']) ? ':'.$parts['port'] : '');
+        $path = isset($parts['path']) && $parts['path'] !== '' ? $parts['path'] : '/';
+        if (substr($location, 0, 2) == '//')
+            return $scheme.':'.$location;
+        if ($location === '')
+            return $origin.$path.(isset($parts['query']) ? '?'.$parts['query'] : '');
+        if ($location[0] == '/')
+            return $origin.$location;
+        if ($location[0] == '?')
+            return $origin.$path.$location;
+        return $origin.substr($path, 0, (int)strrpos($path, '/') + 1).$location;
+    }
+
     public function bodyString(): string
     {
         if (is_array($this->body))
