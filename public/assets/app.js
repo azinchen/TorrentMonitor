@@ -35,7 +35,7 @@ document.addEventListener('alpine:init', () => {
         toasts: [],
 
         // data from the server
-        topics: [], users: [], trackers: [], settings: {}, warnings: [], categories: [], sonarrTitles: [], clients: [], clientTypes: [], services: [], timezones: [],
+        topics: [], users: [], trackers: [], settings: {}, warnings: [], categories: [], sonarrTitles: [], clients: [], clientTypes: [], notifiers: [], services: [], timezones: [],
         status: { version: '', lastRun: '', running: false, client: null, update: null, authRequired: true, wiki: '' },
 
         // forms
@@ -54,6 +54,8 @@ document.addEventListener('alpine:init', () => {
         clientStatus: {},       // what each torrent client says about the torrents of its topics: client id => { supported, answered, error, client, time, timeUtc, torrents }
         openClient: null,       // the torrent client being edited (its id; 0 - a new one; null - none)
         clientForm: {},
+        openNotifier: null,     // the notifier being edited (its id; 0 - a new one; null - none)
+        notifierForm: {},
         logLines: [],           // the log: [time on the server's clock, kind, text with marks of private values], the oldest first
         logOffset: 0,           // seconds the server's clock is ahead of UTC
         logCut: false,          // the oldest detailed lines are left out
@@ -100,7 +102,7 @@ document.addEventListener('alpine:init', () => {
 
         // distributes the server response into fields
         apply(data) {
-            for (const key of ['topics', 'users', 'trackers', 'warnings', 'categories', 'sonarrTitles', 'clients', 'clientTypes', 'services', 'timezones', 'status']) {
+            for (const key of ['topics', 'users', 'trackers', 'warnings', 'categories', 'sonarrTitles', 'clients', 'clientTypes', 'notifiers', 'services', 'timezones', 'status']) {
                 if (data[key] !== undefined) this[key] = data[key];
             }
             if (data.settings !== undefined) {
@@ -277,6 +279,7 @@ document.addEventListener('alpine:init', () => {
         get clientsDown() { return Object.values(this.clientStatus).filter(a => a.supported && !a.answered); },
         get clientsAnswered() { return Object.values(this.clientStatus).some(a => a.answered); },
         get defaultClient() { return this.clients.find(c => c.default) || null; },
+        get defaultNotifier() { return this.notifiers.find(n => n.default) || null; },
         // the tag of a topic: { text, kind, title } or null when there is nothing to say
         clientTag(topic) {
             const s = this.clientOf(topic);
@@ -352,7 +355,7 @@ document.addEventListener('alpine:init', () => {
             this.topicForm = {
                 id: 0, kind, url: '', tracker: this.seriesTrackers.length ? this.seriesTrackers[0].name : '', name: '', quality: 'sd',
                 autoRename: true, path: '', category: '', script: '', stopAfterDays: '', paused: false, reset: false, more: false,
-                sonarrTitle: '', sonarrSeasons: '', client: '', wasClientId: null, inClient: false, moveRemove: false, moveDeleteData: false,
+                sonarrTitle: '', sonarrSeasons: '', notifier: '', client: '', wasClientId: null, inClient: false, moveRemove: false, moveDeleteData: false,
             };
         },
         editTopic(topic) {
@@ -364,7 +367,9 @@ document.addEventListener('alpine:init', () => {
                 //'' - the default client; wasClientId - the client the topic is passed to now
                 client: topic.client === null ? '' : String(topic.client), wasClientId: topic.clientId, inClient: topic.inClient,
                 moveRemove: false, moveDeleteData: this.settings.deleteFilesOnRemove === '1',
-                more: !!(topic.path || topic.category || topic.script || topic.stopAfterDays !== null || topic.sonarrTitle || topic.client !== null),
+                //'' - the default notifier, 'none' - nobody is told
+                notifier: topic.notifier === null ? '' : (topic.notifier === 0 ? 'none' : String(topic.notifier)),
+                more: !!(topic.path || topic.category || topic.script || topic.stopAfterDays !== null || topic.sonarrTitle || topic.client !== null || topic.notifier !== null),
             };
         },
         // the client the topic in the form would be passed to
@@ -437,7 +442,7 @@ document.addEventListener('alpine:init', () => {
         editableSettings(s) {
             const form = Object.assign({}, s);
             for (const key of ['auth', 'rss', 'debug', 'autoUpdate', 'proxy', 'useTorrent', 'deleteDistribution', 'deleteOldFiles',
-                'deleteFilesOnRemove', 'removeOnSeriesDelete', 'sonarrReplaceTopic', 'sonarrReplaceTorrent', 'send', 'sendUpdate', 'sendWarning']) {
+                'deleteFilesOnRemove', 'removeOnSeriesDelete', 'sonarrReplaceTopic', 'sonarrReplaceTorrent', 'send', 'notifyTopics', 'notifyErrors', 'notifyVersions', 'notifyStart']) {
                 form[key] = s[key] === '1';
             }
             return form;
@@ -495,8 +500,43 @@ document.addEventListener('alpine:init', () => {
             const data = await this.act('client.delete', { id: c.id, moveTo });
             if (data) this.openClient = null;
         },
-        async testNotifications() {
-            if (await this.saveSettings()) await this.call('notify.check');
+        // ---- notifiers
+        newNotifier() {
+            const service = this.services.includes('Telegram') ? 'Telegram' : (this.services[0] || '');
+            this.openNotifier = 0;
+            this.notifierForm = { id: null, was: '', service, name: this.suggestNotifierName(service), named: false, address: '', default: false, system: false,
+                makeDefault: false, makeSystem: false };
+        },
+        editNotifier(n) {
+            this.openNotifier = n.id;
+            this.notifierForm = { id: n.id, was: n.name, service: n.service, name: n.name, named: true, address: n.address, default: n.default, system: n.system,
+                makeDefault: false, makeSystem: false };
+        },
+        // a name no notifier has yet: "Telegram", "Telegram 2", ...
+        suggestNotifierName(service) {
+            const taken = this.notifiers.map(n => n.name.toLowerCase());
+            for (let i = 1; ; i++) {
+                const name = service + (i > 1 ? ' ' + i : '');
+                if (!taken.includes(name.toLowerCase())) return name;
+            }
+        },
+        //the proposed name follows the service until the user writes one of their own
+        notifierServiceChanged() { if (!this.notifierForm.named) this.notifierForm.name = this.suggestNotifierName(this.notifierForm.service); },
+        async saveNotifier(check) {
+            const f = this.notifierForm;
+            const data = await this.act('notifier.save', { id: f.id, name: f.name, service: f.service, address: f.address, default: f.makeDefault, system: f.makeSystem, check: !!check });
+            if (!data) return;
+            if (data.failed) this.editNotifier(this.notifiers.find(n => n.id === data.saved) || f);
+            else this.openNotifier = null;
+        },
+        async deleteNotifier() {
+            const n = this.notifiers.find(x => x.id === this.notifierForm.id);
+            if (!n) return;
+            const note = (n.own ? ' Тем с этим получателем: ' + n.own + ' — о них будет узнавать основной.' : '')
+                + ((n.default || n.system) && this.notifiers.length > 1 ? ' Его роль перейдёт к другому получателю.' : '');
+            if (!confirm('Удалить получателя уведомлений «' + n.name + '»?' + note)) return;
+            const data = await this.act('notifier.delete', { id: n.id });
+            if (data) this.openNotifier = null;
         },
         async changePassword() {
             if (this.passwordForm.password !== this.passwordForm.password2) {

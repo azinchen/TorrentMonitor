@@ -112,6 +112,14 @@ final class CoreTest extends TestCase
         $this->assertSame(array('POST', 'a=1'), array($kept->method, $kept->body));
     }
 
+    public function testStartOfProcessOneIsReadFromItsStatLine()
+    {
+        $stat = '1 (s6-svscan (x) y) S 0 1 1 0 -1 4194560 100 200 0 0 3 4 5 6 20 0 1 0 4875812 450560 21 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0';
+        $this->assertSame(4875812, \TorrentMonitor\Engine\Start::ticks($stat), 'the name of the process may hold spaces and brackets');
+        $this->assertNull(\TorrentMonitor\Engine\Start::ticks(''));
+        $this->assertNull(\TorrentMonitor\Engine\Start::ticks('1 (init) S 0'));
+    }
+
     public function testMultipartBody()
     {
         $request = Request::multipart('http://x/', array('savepath' => '/d'), array('torrents' => array('a".torrent', 'DATA')));

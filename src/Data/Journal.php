@@ -33,16 +33,16 @@ final class Journal
         'deleteDistribution' => 'удаление раздачи предыдущей серии', 'deleteOldFiles' => 'удаление файлов предыдущей серии',
         'deleteFilesOnRemove' => 'удаление файлов вместе с темой', 'stopAfterDays' => 'прекращать проверку через',
         'removeOnSeriesDelete' => 'удаление тем при удалении сериала в Sonarr', 'sonarrReplaceTopic' => 'замена темы сезона из Sonarr',
-        'sonarrReplaceTorrent' => 'удаление раздачи заменённой темы', 'send' => 'уведомления', 'sendUpdate' => 'уведомления об обновлениях',
-        'sendWarning' => 'уведомления об ошибках', 'sendUpdateService' => 'сервис уведомлений об обновлениях',
-        'sendWarningService' => 'сервис уведомлений об ошибках', 'trackerTimezone' => 'часовой пояс трекеров',
+        'sonarrReplaceTorrent' => 'удаление раздачи заменённой темы', 'send' => 'уведомления', 'notifyTopics' => 'уведомления об обновлениях тем',
+        'notifyErrors' => 'уведомления об ошибках', 'notifyVersions' => 'уведомления о новых версиях',
+        'notifyStart' => 'уведомления о запуске', 'trackerTimezone' => 'часовой пояс трекеров',
         'dataFileMode' => 'права на файлы данных', 'journalSize' => 'длина журнала', 'debugKeep' => 'хранить подробных журналов',
     );
     //settings that are on or off
     const SWITCHES = array('auth', 'rss', 'debug', 'autoUpdate', 'proxy', 'useTorrent', 'deleteDistribution', 'deleteOldFiles', 'deleteFilesOnRemove',
-        'removeOnSeriesDelete', 'sonarrReplaceTopic', 'sonarrReplaceTorrent', 'send', 'sendUpdate', 'sendWarning');
+        'removeOnSeriesDelete', 'sonarrReplaceTopic', 'sonarrReplaceTorrent', 'send', 'notifyTopics', 'notifyErrors', 'notifyVersions', 'notifyStart');
     //settings whose value is not written: a password, a login, an address that carries a key
-    const HIDDEN = array('sendUpdateService', 'sendWarningService');
+    const HIDDEN = array();
     //settings whose value is private: written inside a mark (see Privacy), to be hidden when the log is shown to others
     const ADDRESSES = array('serverAddress', 'flaresolverrUrl', 'proxyAddress');
     const FOLDERS = array();

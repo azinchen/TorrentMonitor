@@ -180,17 +180,12 @@ final class SettingsTest extends IntegrationTestCase
         $this->assertSame($value, Env::ui('overview')['json']['settings']['userAgent']);
     }
 
-    public function testNotificationServiceAndAddressAreSaved()
+    public function testNotificationSwitchesAreSaved()
     {
-        $response = Env::ui('settings.save', array('send' => true, 'sendUpdate' => true, 'notifyUpdateService' => 'Telegram', 'notifyUpdateAddress' => 'token;123',
-            'sendWarning' => true, 'notifyWarningService' => 'Gotify', 'notifyWarningAddress' => 'http://gotify;abc'));
-
-        $settings = $response['json']['settings'];
-        $this->assertSame(array('Telegram', 'token;123', 'Gotify', 'http://gotify;abc'),
-            array($settings['notifyUpdateService'], $settings['notifyUpdateAddress'], $settings['notifyWarningService'], $settings['notifyWarningAddress']));
-        $config = json_decode(AppState::file('config.json'), true);
-        $this->assertSame('11', $config['settings']['sendUpdateService'], 'stored as the service number, as before');
-        $this->assertSame('token;123', $config['notifications']['11']);
+        $settings = Env::ui('overview')['json']['settings'];
+        $this->assertSame(array('0', '1', '1', '1', '1'), array($settings['send'], $settings['notifyTopics'], $settings['notifyErrors'], $settings['notifyVersions'], $settings['notifyStart']));
+        $settings = Env::ui('settings.save', array('send' => true, 'notifyVersions' => false))['json']['settings'];
+        $this->assertSame(array('1', '1', '0'), array($settings['send'], $settings['notifyTopics'], $settings['notifyVersions']));
     }
 
     public function testClientConnectionCheck()

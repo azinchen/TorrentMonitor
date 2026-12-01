@@ -37,6 +37,7 @@ final class Messages
         'api_invalid_token'    => 'API: получен запрос с неверным токеном.',
         'api_bad_event_type'   => 'API: получен неподдерживаемый тип события.',
         'api_no_download_id'   => 'API: событие Grab не содержит downloadId.',
+        'api_notifier_fail'    => 'API: в адресе webhook назван получатель уведомлений, которого нет.',
         'api_client_fail'      => 'API: не удалось получить данные раздачи из torrent-клиента.',
         'api_qbit_fail'        => 'API: не удалось получить данные из qBittorrent.',
         'api_bad_url'          => 'API: поле comment торрента не содержит корректного URL.',

@@ -7,28 +7,35 @@ use TorrentMonitor\Messages;
 // Sending notifications to the user according to the settings.
 final class Notifications
 {
-    // Topic update
-    public static function update(string $tracker, string $message, string $date, string $topicUrl = ''): void
+    // Update of a topic. $topic - the topic: its notifier is told; without a topic (a download
+    // from a watched user) the default one is.
+    public static function update(string $tracker, string $message, string $date, string $topicUrl = '', ?array $topic = NULL): void
     {
-        self::deliver('sendUpdate', 'sendUpdateService', 'Обновление.', self::body($date, $tracker, $message, $topicUrl));
+        self::aboutTopic($topic, self::body($date, $tracker, $message, $topicUrl));
+    }
+
+    // Arbitrary message about a topic (it was added or replaced through Sonarr)
+    public static function info(string $source, string $message, ?array $topic = NULL): void
+    {
+        self::aboutTopic($topic, self::body(date('Y-m-d H:i:s'), $source, $message, ''));
     }
 
     // Runtime error
     public static function warning(string $source, string $code, string $topicUrl = ''): void
     {
-        self::deliver('sendWarning', 'sendWarningService', 'Предупреждение.', self::body(date('Y-m-d H:i:s'), $source, Messages::text($code), $topicUrl));
+        self::system('notifyErrors', 'Предупреждение.', self::body(date('Y-m-d H:i:s'), $source, Messages::text($code), $topicUrl));
     }
 
     // A new version is out, or was installed
     public static function version(string $text): void
     {
-        self::deliver('sendUpdate', 'sendUpdateService', 'Новая версия.', htmlspecialchars($text, ENT_QUOTES));
+        self::system('notifyVersions', 'Новая версия.', htmlspecialchars($text, ENT_QUOTES));
     }
 
-    // Arbitrary update message (a topic was added through the API)
-    public static function info(string $source, string $message): void
+    // TorrentMonitor works again after the server or the container was started
+    public static function started(string $text): void
     {
-        self::deliver('sendUpdate', 'sendUpdateService', 'Обновление.', self::body(date('Y-m-d H:i:s'), $source, $message, ''));
+        self::system('notifyStart', 'Запуск.', htmlspecialchars($text, ENT_QUOTES));
     }
 
     // Test message through the given service; TRUE if the service accepted it
@@ -71,19 +78,30 @@ final class Notifications
         return $body;
     }
 
-    private static function deliver(string $switch, string $serviceSetting, string $title, string $html): void
+    //to the notifier of a topic, or to the default one
+    private static function aboutTopic(?array $topic, string $html): void
+    {
+        if ( ! Settings::on('send') || ! Settings::on('notifyTopics'))
+            return;
+        self::deliver($topic !== NULL ? Notifiers::forTopic($topic) : Notifiers::fallback(), 'Обновление.', $html);
+    }
+
+    //to the system notifier, if the setting $switch says that this is to be told about
+    private static function system(string $switch, string $title, string $html): void
     {
         if ( ! Settings::on('send') || ! Settings::on($switch))
             return;
-        $target = Settings::notificationTarget($serviceSetting);
-        if ($target['service'] === NULL || $target['address'] === '')
-            return;
-        $notifier = Services::get($target['service']);
-        if ($notifier === NULL)
+        self::deliver(Notifiers::system(), $title, $html);
+    }
+
+    private static function deliver(?array $notifier, string $title, string $html): void
+    {
+        $service = $notifier !== NULL ? Services::get($notifier['service']) : NULL;
+        if ($service === NULL || $notifier['address'] === '')
             return;
         try
         {
-            $notifier->send($target['address'], $title, $html);
+            $service->send($notifier['address'], $title, $html);
         }
         catch (\Throwable $e)
         {

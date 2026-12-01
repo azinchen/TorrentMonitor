@@ -288,11 +288,13 @@ final class Files
             'sonarrReplaceTopic'   => '0',
             // ...and remove its torrent from the torrent client (only together with the previous one)
             'sonarrReplaceTorrent' => '0',
+            // whether notifications are sent at all (who gets them is a section of its own: the notifiers)
             'send'                 => '0',
-            'sendUpdate'           => '0',
-            'sendUpdateService'    => '',
-            'sendWarning'          => '0',
-            'sendWarningService'   => '',
+            // what to tell about: updates of topics; and, the system notifier, errors, new versions, the start
+            'notifyTopics'         => '1',
+            'notifyErrors'         => '1',
+            'notifyVersions'       => '1',
+            'notifyStart'          => '1',
         );
     }
 
@@ -307,8 +309,13 @@ final class Files
             'nextClientId'  => 1,
             // id of the client that serves what names none; NULL - the first one
             'defaultClient' => NULL,
-            // Notification service number (see Notify\Services) => address or key
-            'notifications' => array(),
+            // Who gets notifications (see Notify\Notifiers): array('id', 'name', 'service', 'address')
+            'notifiers'       => array(),
+            'nextNotifierId'  => 1,
+            // id of the notifier of the topics that name none; NULL - the first one
+            'defaultNotifier' => NULL,
+            // id of the notifier of errors, versions and the start; NULL - the default one
+            'systemNotifier'  => NULL,
             // tracker => array('use' => 'yes'|'no', 'address' => 'host:port', 'type' => 'SOCKS5'|'HTTP')
             'trackerProxy'  => array(),
         );

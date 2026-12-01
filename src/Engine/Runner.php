@@ -205,7 +205,12 @@ final class Runner
                 $this->detail('Удаление старых torrent-файлов.');
                 Delivery::cleanFiles();
                 if ($online)
+                {
+                    //the first check after the server or the container was started says so
+                    if (Start::notice())
+                        $this->detail('Первая проверка после запуска сервера или контейнера.');
                     $this->update();
+                }
             }
         }
         finally
