@@ -1039,8 +1039,31 @@ final class Ui
     // the lines of the kept check runs among them, everything in the order it happened.
     // lines - array(time on the clock of the server, kind, text); the kind of a detailed line is "detail".
     // The text carries the marks of private values (see Privacy): the page shows or hides them.
+    // The page asks again and again while it is open (see "known"): it names the state of the log it
+    // has, and gets "unchanged" instead of the lines while nothing was written since.
     private function doJournal(): array
     {
+        //values that lines written before the marks existed may name: the page hides those too
+        $known = array();
+        foreach (array('flaresolverrUrl', 'proxyAddress', 'serverAddress') as $key)
+            if ((string)Settings::get($key) !== '')
+                $known[] = array('a', About::withoutLogin((string)Settings::get($key)));
+        foreach (Clients::all() as $client)
+            $known[] = array('a', About::withoutLogin((string)$client['address']));
+
+        //the state of the log: its files, their sizes and when they were written. Taken before
+        //the files are read: a line written meanwhile is then fetched by the next request.
+        clearstatcache();
+        $files = array(Journal::file());
+        foreach (Runner::logs() as $n)
+            $files[] = Runner::logFile($n);
+        $state = array($known);
+        foreach ($files as $file)
+            $state[] = array(basename($file), (int)@filesize($file), (int)@filemtime($file));
+        $stamp = md5((string)json_encode($state));
+        if ($this->str('known') !== '' && $this->str('known') === $stamp)
+            return array('unchanged' => TRUE, 'stamp' => $stamp, 'running' => Lock::busy());
+
         $detail = array();
         foreach (array_reverse(Runner::logs()) as $n)
         {
@@ -1074,16 +1097,22 @@ final class Ui
         while ($i < count($detail))
             $lines[] = $detail[$i++];
 
-        //values that lines written before the marks existed may name: the page hides those too
-        $known = array();
-        foreach (array('flaresolverrUrl', 'proxyAddress', 'serverAddress') as $key)
-            if ((string)Settings::get($key) !== '')
-                $known[] = array('a', About::withoutLogin((string)Settings::get($key)));
-        foreach (Clients::all() as $client)
-            $known[] = array('a', About::withoutLogin((string)$client['address']));
-        return array('lines' => $lines, 'cut' => $cut, 'detailed' => ! empty($detail), 'known' => $known,
+        return array('lines' => $lines, 'cut' => $cut, 'detailed' => ! empty($detail), 'known' => $known, 'stamp' => $stamp,
             //the lines are stamped on the server's clock: with its offset from UTC the page shows them on the browser's
             'offset' => (int)date('Z'), 'running' => Lock::busy());
+    }
+
+    // «Очистить» on the page of the log: the journal of events and the detailed logs of the check
+    // runs, which the page shows as one. The log of a run that is going on is being written and stays.
+    private function doJournalClear(): array
+    {
+        $running = Lock::busy();
+        foreach (Runner::logs() as $n)
+            if ( ! $running || $n > 0)
+                @unlink(Runner::logFile($n));
+        Journal::clear();
+        $this->in['known'] = '';
+        return array('message' => 'Журнал очищен.'.($running ? ' Подробный журнал идущей проверки оставлен.' : '')) + $this->doJournal();
     }
 
     private function doRunLog(): array

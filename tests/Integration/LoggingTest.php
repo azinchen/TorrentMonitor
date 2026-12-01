@@ -174,6 +174,57 @@ final class LoggingTest extends IntegrationTestCase
         $this->assertContains(array('a', Env::qbt()), $log['known']);
     }
 
+    // The open page asks again and again: it gets the lines only when something was written.
+    public function testPageOfTheLogIsToldWhenNothingChanged()
+    {
+        Env::ui('settings.save', array('debug' => true));
+        Env::runEngine();
+        $first = Env::ui('journal')['json'];
+        $this->assertNotEmpty($first['lines']);
+        $this->assertNotSame('', $first['stamp']);
+
+        $again = Env::ui('journal', array('known' => $first['stamp']))['json'];
+        $this->assertTrue($again['unchanged']);
+        $this->assertArrayNotHasKey('lines', $again);
+        $this->assertFalse($again['running']);
+
+        // an event, and then a run, are news
+        Env::ui('settings.save', array('rss' => false));
+        $changed = Env::ui('journal', array('known' => $first['stamp']))['json'];
+        $this->assertArrayNotHasKey('unchanged', $changed);
+        $this->assertCount(count($first['lines']) + 1, $changed['lines']);
+        sleep(1);
+        Env::runEngine();
+        $this->assertArrayHasKey('lines', Env::ui('journal', array('known' => $changed['stamp']))['json']);
+    }
+
+    public function testLogIsCleared()
+    {
+        $this->loginToTracker();
+        Env::ui('settings.save', array('debug' => true));
+        Env::setTopic(809, 'Тема журнала', '21-Ноя-26 10:00', 1);
+        $this->trackTopic(809);
+        Env::runEngine();
+        Env::runEngine();
+        $before = Env::ui('journal')['json'];
+        $this->assertTrue($before['detailed']);
+        $this->assertGreaterThan(3, count($before['lines']));
+        $this->assertCount(2, glob(getenv('TM_DATA_DIR').'/engine*.log'));
+
+        $cleared = Env::ui('journal.clear')['json'];
+        $this->assertTrue($cleared['ok']);
+        $this->assertSame('Журнал очищен.', $cleared['message']);
+        $this->assertFalse($cleared['detailed']);
+        $this->assertCount(1, $cleared['lines'], 'one line says that the journal was cleared, and by whom');
+        $this->assertSame(array('data', 'Журнал очищен (интерфейс)'), array_slice($cleared['lines'][0], 1));
+        $this->assertSame(array(), glob(getenv('TM_DATA_DIR').'/engine*.log'));
+        $this->assertSame(array('data: Журнал очищен (интерфейс)'), AppState::journal());
+
+        // the settings that keep the journal are as they were, and the next run is written again
+        Env::runEngine();
+        $this->assertTrue(Env::ui('journal')['json']['detailed']);
+    }
+
     public function testErrorsOfARunAreInItsResultAndInTheJournal()
     {
         $this->loginToTracker();

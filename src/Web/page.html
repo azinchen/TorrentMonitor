@@ -668,8 +668,10 @@
         <input type="search" x-model.debounce.300ms="logSearch" placeholder="Поиск в журнале">
         <label class="check"><input type="checkbox" x-model="settingsForm.debug" @change="saveDebug()" :disabled="!!busy"> Подробный журнал проверки</label>
         <label class="check" title="Адреса ваших сервисов, каталоги, имена пользователей трекеров и IP-адреса заменяются словами «адрес 1», «каталог 1»"><input type="checkbox" x-model="hidePrivate" @change="saveHidePrivate()"> Скрыть личные данные</label>
+        <label class="check" title="Пока страница открыта, новые строки появляются сами, с задержкой в несколько секунд"><input type="checkbox" x-model="logAuto" @change="saveLogAuto()"> Обновлять автоматически</label>
         <span class="spacer"></span>
         <button class="btn btn--small" @click="downloadLog()" :disabled="!shownLog.length" title="Сохранить то, что показано: с выбранным видом событий, поиском и скрытыми или показанными личными данными">Скачать</button>
+        <button class="btn btn--small btn--danger" @click="clearLog()" :disabled="!!busy || !logLines.length" title="Удалить все события и подробные журналы проверок">Очистить</button>
     </div>
     <p class="muted small" x-show="logCut">Подробных строк больше, чем показывает страница: самые старые опущены. Целиком они лежат в файлах <code>engine*.log</code> в каталоге данных.</p>
 

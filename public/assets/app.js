@@ -64,6 +64,9 @@ document.addEventListener('alpine:init', () => {
         logSearch: '',          // text the shown lines must contain
         hidePrivate: localStorage.getItem('tm-hide-private') === '1',   // the log is shown with private values replaced
         logTimer: null,
+        autoTimer: null,
+        logStamp: '',           // the state of the log the page has: the server answers "unchanged" to it
+        logAuto: localStorage.getItem('tm-log-auto') !== '0',   // the open page of the log follows what is written
 
         // ---- startup
         async init() {
@@ -98,6 +101,10 @@ document.addEventListener('alpine:init', () => {
             this.apply(data);
             this.open(this.page);
             if (this.status.running) this.watchRun();
+            //the open page of the log asks for news; a check that is running is followed by watchRun
+            if (!this.autoTimer) this.autoTimer = setInterval(() => {
+                if (this.mode === 'app' && this.page === 'log' && this.logAuto && !document.hidden && !this.logTimer) this.loadLog();
+            }, 3000);
         },
 
         // distributes the server response into fields
@@ -591,11 +598,12 @@ document.addEventListener('alpine:init', () => {
         watchRun() {
             clearInterval(this.logTimer);
             this.logTimer = setInterval(async () => {
-                const data = await this.call('journal', {}, { silent: true });
+                const data = await this.call('journal', { known: this.logStamp }, { silent: true });
                 if (!data) return;
                 this.showLog(data);
                 if (!data.running) {
                     clearInterval(this.logTimer);
+                    this.logTimer = null;
                     this.status.running = false;
                     await this.act('overview', {}, { silent: true });
                     this.toast('Проверка завершена.');
@@ -604,10 +612,18 @@ document.addEventListener('alpine:init', () => {
         },
         // $bottom - show the newest lines, whatever was looked at before
         async loadLog(bottom) {
-            const data = await this.call('journal', {}, { silent: true });
-            if (data) this.showLog(data, bottom);
+            const data = await this.call('journal', { known: this.logStamp }, { silent: true });
+            if (!data) return;
+            this.showLog(data, bottom);
+            //a check started elsewhere (the schedule, the API): followed to its end like one started here
+            if (data.running && !this.logTimer) {
+                this.status.running = true;
+                this.watchRun();
+            }
         },
         showLog(data, bottom) {
+            if (data.unchanged) return;
+            this.logStamp = data.stamp || '';
             const box = this.$refs.logbox;
             //new lines are followed only while the reader is at the end of the log
             const atEnd = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -620,6 +636,15 @@ document.addEventListener('alpine:init', () => {
             if (bottom || atEnd) this.$nextTick(() => { if (this.$refs.logbox) this.$refs.logbox.scrollTop = this.$refs.logbox.scrollHeight; });
         },
         saveHidePrivate() { localStorage.setItem('tm-hide-private', this.hidePrivate ? '1' : '0'); },
+        saveLogAuto() {
+            localStorage.setItem('tm-log-auto', this.logAuto ? '1' : '0');
+            if (this.logAuto) this.loadLog();
+        },
+        async clearLog() {
+            if (!confirm('Очистить журнал? Будут удалены все события и подробные журналы проверок. Вернуть их будет нельзя.')) return;
+            const data = await this.act('journal.clear');
+            if (data) this.showLog(data, true);
+        },
         // the detailed log is switched right on the page of the log: it is the setting of the settings page
         async saveDebug() {
             await this.act('settings.save', { debug: !!this.settingsForm.debug });
