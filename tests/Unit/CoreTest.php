@@ -77,6 +77,41 @@ final class CoreTest extends TestCase
         $this->assertNull($off->proxyFor(Request::get('https://kinozal.me/')), 'no address anywhere: no proxy');
     }
 
+    public function testRedirects()
+    {
+        $base = 'https://nnmclub.to/forum/download.php?id=1';
+        $this->assertSame('https://bulk.nnmclub.to/download.php?csid=1', Request::resolve($base, 'https://bulk.nnmclub.to/download.php?csid=1'));
+        $this->assertSame('https://bulk.nnmclub.to/x', Request::resolve($base, '//bulk.nnmclub.to/x'));
+        $this->assertSame('https://nnmclub.to/index.php', Request::resolve($base, '/index.php#top'));
+        $this->assertSame('https://nnmclub.to/forum/index.php', Request::resolve($base, 'index.php'));
+        $this->assertSame('https://nnmclub.to/forum/download.php?id=2', Request::resolve($base, '?id=2'));
+        $this->assertSame('http://host:8080/a', Request::resolve('http://host:8080', 'a'));
+
+        $this->assertTrue(Request::sameSite('nnmclub.to', 'bulk.nnmclub.to'));
+        $this->assertTrue(Request::sameSite('www.nnmclub.to', 'bulk.nnmclub.to'));
+        $this->assertTrue(Request::sameSite('Kinozal.tv', 'kinozal.tv'));
+        $this->assertFalse(Request::sameSite('rutor.is', 'd.rutor.info'));
+        $this->assertFalse(Request::sameSite('nnmclub.to', 'notnnmclub.to'));
+        $this->assertFalse(Request::sameSite('a.example.to', 'b.other.to'), 'a shared ending is not a site');
+
+        $request = Request::get($base)->cookie('sid=1')->referer('https://nnmclub.to/forum/viewtopic.php?t=1')->auth('u', 'p')->header('Authorization: Bearer x')->header('X-Own: 1');
+        $same = $request->redirected('https://bulk.nnmclub.to/download.php?csid=1', 302);
+        $this->assertSame('https://bulk.nnmclub.to/download.php?csid=1', $same->url);
+        $this->assertSame('sid=1', $same->cookie, 'cookies go along to another host of the site');
+        $this->assertSame('https://nnmclub.to/forum/viewtopic.php?t=1', $same->referer);
+        $this->assertSame($base, $request->url, 'the request itself is not changed');
+        $other = $request->redirected('https://elsewhere.example/file', 302);
+        $this->assertSame('', $other->cookie, 'and to no other site');
+        $this->assertNull($other->auth);
+        $this->assertSame(array('X-Own: 1'), $other->headers);
+
+        $form = Request::post('https://x.example/login.php', 'a=1')->header('Content-Type: application/x-www-form-urlencoded');
+        $after = $form->redirected('index.php', 302);
+        $this->assertSame(array('GET', NULL, array()), array($after->method, $after->body, $after->headers), 'a form is not sent again');
+        $kept = $form->redirected('index.php', 307);
+        $this->assertSame(array('POST', 'a=1'), array($kept->method, $kept->body));
+    }
+
     public function testMultipartBody()
     {
         $request = Request::multipart('http://x/', array('savepath' => '/d'), array('torrents' => array('a".torrent', 'DATA')));

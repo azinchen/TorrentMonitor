@@ -1,6 +1,7 @@
 <?php
 // Fake internet for the test stack. One PHP built-in server answers for:
 //   - rutracker.org (reached over TLS through nginx in this container)
+//   - nnmclub.to, which keeps its torrent files on a host of their own, bulk.nnmclub.to
 //   - GitHub API                    /github/repos/<owner>/<repo>/releases[/latest], /commits/<branch>, /compare, /zipball
 //   - a FlareSolverr/Byparr solver  /solver/v1
 //   - test control                  /__control/reset | set | state | requests
@@ -33,6 +34,11 @@ function default_state()
             'cloudflareStrict' => false, // true = the clearance cookie does not help: only the solver's browser passes
             'down'       => false,       // true = answer 502 with an empty body
             // topic id => array('title' => ..., 'date' => '21-Ноя-26 10:00', 'revision' => 1)
+            'topics'     => array(),
+        ),
+        'nnmclub' => array(
+            'cloudflare' => false,       // true = both hosts answer with a Cloudflare challenge page
+            // topic id => array('title' => ..., 'date' => '21 Ноя 2026 10:00:05', 'revision' => 1)
             'topics'     => array(),
         ),
         // what the torrent indexer (Torznab, for Sonarr) offers:
@@ -140,6 +146,46 @@ function rutracker_response($state, $method, $path, $query, $cookie, $post, $via
     return array(404, $html, cp1251(rutracker_page('RuTracker.org', 'Not found')));
 }
 
+// ---- nnmclub.to ------------------------------------------------------------
+
+// NNM-Club as a guest sees it. Returns array(status, headers, body).
+// The page of a post names its topic (the topic of post N is N + 1000). The torrent file of topic N
+// is download.php?id=N+1000000, which only redirects to the host the files are kept on.
+function nnmclub_response($state, $host, $path, $query, $cookie, $viaSolver)
+{
+    $nnm = $state['nnmclub'];
+    if ( ! empty($nnm['cloudflare']) && ! $viaSolver && strpos($cookie, CF_COOKIE) === false)
+    {
+        $body = '<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing. Cloudflare</body></html>';
+        return array(403, array('Content-Type: text/html; charset=UTF-8'), $body);
+    }
+    parse_str((string)$query, $q);
+    $html = array('Content-Type: text/html; charset=windows-1251');
+
+    if ($host == 'bulk.nnmclub.to')
+    {
+        $topicId = isset($q['id']) ? (string)((int)$q['id'] - 1000000) : '';
+        if ($path != '/download.php' || ! isset($nnm['topics'][$topicId]))
+            return array(404, $html, 'Not found');
+        $torrent = TorrentBuilder::torrent($topicId, $nnm['topics'][$topicId]['revision'], 'https://nnmclub.to/forum/viewtopic.php?p='.((int)$topicId - 1000));
+        return array(200, array('Content-Type: application/x-bittorrent'), $torrent);
+    }
+
+    if ($path == '/forum/viewtopic.php' && isset($q['p']) && ctype_digit((string)$q['p']))
+        return array(200, array(), '<html><head><title>Тема :: NNM-Club</title></head><body><h1 style="display:inline">'
+            .'<a class="maintitle" href="viewtopic.php?t='.((int)$q['p'] + 1000).'">Тема</a></h1></body></html>');
+    if ($path == '/forum/viewtopic.php' && isset($q['t']) && isset($nnm['topics'][(string)$q['t']]))
+    {
+        $topic = $nnm['topics'][(string)$q['t']];
+        $inner = '<table><tr><td class="genmed">Зарегистрирован:&nbsp;</td><td class="genmed">&nbsp;'.$topic['date'].'</td></tr></table>'
+            .'<a href="download.php?id='.((int)$q['t'] + 1000000).'" rel="nofollow">Скачать</a>';
+        return array(200, $html, cp1251(rutracker_page($topic['title'].' :: NNM-Club', $inner)));
+    }
+    if ($path == '/forum/download.php' && isset($q['id']) && ctype_digit((string)$q['id']))
+        return array(302, array('Location: https://bulk.nnmclub.to/download.php?csid=fake&id='.$q['id']), '');
+    return array($path == '/' ? 200 : 404, array(), '<html><head><title>NNM-Club</title></head><body></body></html>');
+}
+
 // ---- request handling ------------------------------------------------------
 
 $state  = load_state();
@@ -185,6 +231,7 @@ file_put_contents(LOG_FILE, json_encode(array(
     'query'     => $query,
     'cookie'    => $cookie,
     'userAgent' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
+    'referer'   => isset($_SERVER['HTTP_REFERER']) ? $_SERVER['HTTP_REFERER'] : '',
     // webhook events are kept whole: tests look at what Sonarr really sends
     'body'      => substr($body, 0, $path == '/hook' ? 100000 : 2000),
 ), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)."\n", FILE_APPEND | LOCK_EX);
@@ -195,15 +242,10 @@ if ($host == 'rutracker.org')
     return send($status, $out, $headers);
 }
 
-// NNM-Club as a guest sees it: the main page, and the page of a post, which names its topic
-// (the topic of post N is N + 1000)
-if ($host == 'nnmclub.to')
+if ($host == 'nnmclub.to' || $host == 'bulk.nnmclub.to')
 {
-    parse_str($query, $q);
-    if ($path == '/forum/viewtopic.php' && isset($q['p']) && ctype_digit((string)$q['p']))
-        return send(200, '<html><head><title>Тема :: NNM-Club</title></head><body><h1 style="display:inline">'
-            .'<a class="maintitle" href="viewtopic.php?t='.((int)$q['p'] + 1000).'">Тема</a></h1></body></html>');
-    return send($path == '/' ? 200 : 404, '<html><head><title>NNM-Club</title></head><body></body></html>');
+    list($status, $headers, $out) = nnmclub_response($state, $host, $path, $query, $cookie, false);
+    return send($status, $out, $headers);
 }
 
 // a webhook receiver that only records what it was sent (see /__control/requests)
@@ -357,7 +399,7 @@ if ($path == '/solver/v1' && $method == 'POST')
     $request = (array)json_decode($body, true);
     $url = parse_url(isset($request['url']) ? $request['url'] : '');
     $targetHost = preg_replace('/^www\./', '', isset($url['host']) ? $url['host'] : '');
-    if ($targetHost != 'rutracker.org')
+    if ($targetHost != 'rutracker.org' && $targetHost != 'nnmclub.to')
         return send_json(array('status' => 'error', 'message' => 'unknown host'), 500);
 
     $cookies = array();
@@ -368,15 +410,18 @@ if ($path == '/solver/v1' && $method == 'POST')
         $cookieHeader .= $name.'='.$value.'; ';
 
     $isPost = isset($request['cmd']) && $request['cmd'] == 'request.post';
-    list($status, $headers, $out) = rutracker_response(
-        $state, $isPost ? 'POST' : 'GET', $url['path'], isset($url['query']) ? $url['query'] : '',
-        $cookieHeader, $isPost && isset($request['postData']) ? $request['postData'] : '', true
-    );
+    if ($targetHost == 'nnmclub.to')
+        list($status, $headers, $out) = nnmclub_response($state, $targetHost, $url['path'], isset($url['query']) ? $url['query'] : '', $cookieHeader, true);
+    else
+        list($status, $headers, $out) = rutracker_response(
+            $state, $isPost ? 'POST' : 'GET', $url['path'], isset($url['query']) ? $url['query'] : '',
+            $cookieHeader, $isPost && isset($request['postData']) ? $request['postData'] : '', true
+        );
     // a browser keeps the cookies it was given and follows the redirect after login
     foreach ($headers as $header)
         if (preg_match('/^Set-Cookie: ([^=]+)=([^;]*)/', $header, $m))
             $cookies[$m[1]] = $m[2];
-    if ($status == 302)
+    if ($status == 302 && $targetHost == 'rutracker.org')
     {
         $cookieHeader = '';
         foreach ($cookies as $name => $value)
@@ -387,7 +432,7 @@ if ($path == '/solver/v1' && $method == 'POST')
 
     $solutionCookies = array();
     foreach ($cookies as $name => $value)
-        $solutionCookies[] = array('name' => $name, 'value' => $value, 'domain' => '.rutracker.org', 'path' => '/');
+        $solutionCookies[] = array('name' => $name, 'value' => $value, 'domain' => '.'.$targetHost, 'path' => '/');
 
     $isHtml = (bool)preg_grep('#^Content-Type: text/html#', $headers);
     return send_json(array(
@@ -397,7 +442,7 @@ if ($path == '/solver/v1' && $method == 'POST')
             'url'       => $request['url'],
             'status'    => $status,
             // a real solver returns the rendered page, always in UTF-8
-            'response'  => $isHtml ? mb_convert_encoding($out, 'UTF-8', 'windows-1251') : '',
+            'response'  => $isHtml ? (mb_check_encoding($out, 'UTF-8') ? $out : mb_convert_encoding($out, 'UTF-8', 'windows-1251')) : '',
             'cookies'   => $solutionCookies,
             'userAgent' => 'Mozilla/5.0 (FakeSolver) TorrentMonitorTests/1.0',
         ),

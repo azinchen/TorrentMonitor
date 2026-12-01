@@ -3,9 +3,10 @@
 # terminates TLS for the tracker host names aliased to this container.
 set -e
 
-HOSTS="rutracker.org kinozal.me kinozal.tv kinozal.guru rutor.is nnmclub.to ya.ru"
+HOSTS="rutracker.org kinozal.me kinozal.tv kinozal.guru rutor.is nnmclub.to bulk.nnmclub.to ya.ru"
 
-if [ ! -f /certs/ready ]; then
+# the certificate is made again when the list of hosts changes
+if [ "$(cat /certs/ready 2>/dev/null)" != "$HOSTS" ]; then
     cd /certs
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=TorrentMonitor test CA" \
         -keyout ca.key -out ca.crt 2>/dev/null
@@ -16,7 +17,7 @@ if [ ! -f /certs/ready ]; then
     openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 \
         -extfile san.cnf -out server.crt 2>/dev/null
     chmod 644 ca.crt server.crt server.key
-    touch /certs/ready
+    echo "$HOSTS" > /certs/ready
 fi
 
 mkdir -p /run/nginx /tmp/fake
