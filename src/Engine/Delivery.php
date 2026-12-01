@@ -74,7 +74,7 @@ final class Delivery
 
         $url = $topic['topicId'] !== '' && Registry::has($tracker) ? Registry::get($tracker)->topicUrl($topic['topicId']) : '';
         //the notification has no browser to show the date in the reader's zone: the server's clock and the tracker's
-        Notifications::update($tracker, $message, Time::both($found->date, $tracker) ?: $found->dateText, $url);
+        Notifications::update($tracker, $message, Time::both($found->date, $tracker) ?: $found->dateText, $url, $topic);
         $out($message);
         return $fields;
     }
@@ -175,7 +175,7 @@ final class Delivery
                 continue;
             Topics::update($topicId, array('hash' => $hash));
             $message = 'Torrent-клиент доступен и раздача '.$item['name'].' добавлена.';
-            Notifications::update($item['tracker'], $message, Time::both((string)$topic['updatedAt'], (string)$item['tracker']) ?: $item['date']);
+            Notifications::update($item['tracker'], $message, Time::both((string)$topic['updatedAt'], (string)$item['tracker']) ?: $item['date'], '', $topic);
             self::script($topic, $item['name'], $hash, $message, $item['date'], $out);
             $out($message);
         }

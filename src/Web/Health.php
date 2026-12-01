@@ -8,6 +8,7 @@ use TorrentMonitor\Engine\Launcher;
 use TorrentMonitor\Engine\Runner;
 use TorrentMonitor\Http\Client;
 use TorrentMonitor\Http\Request;
+use TorrentMonitor\Notify\Notifiers;
 use TorrentMonitor\Storage\Files;
 use TorrentMonitor\Tracker\Registry;
 
@@ -260,16 +261,35 @@ final class Health
             $this->add($g, NULL, 'Уведомления выключены.');
             return;
         }
-        foreach (array('sendUpdate' => array('sendUpdateService', 'об обновлениях'), 'sendWarning' => array('sendWarningService', 'об ошибках')) as $switch => $info)
+        if (empty(Notifiers::all()))
         {
-            if ( ! Settings::on($switch))
-            {
-                $this->add($g, NULL, 'Уведомления '.$info[1].' выключены.');
-                continue;
-            }
-            $target = Settings::notificationTarget($info[0]);
-            $ok = $target['service'] !== NULL && $target['address'] !== '';
-            $this->add($g, $ok, $ok ? 'Уведомления '.$info[1].' отправляются через '.$target['service'].'.' : 'Уведомления '.$info[1].' включены, но сервис или адрес не заданы.');
+            $this->add($g, FALSE, 'Уведомления включены, но получателей нет: добавьте получателя в настройках.');
+            return;
         }
+        $named = function (array $n) { return '«'.$n['name'].'» ('.$n['service'].')'; };
+        if ( ! Settings::on('notifyTopics'))
+            $this->add($g, NULL, 'Уведомления об обновлениях тем выключены.');
+        else
+        {
+            $own = array();
+            $silent = 0;
+            foreach (\TorrentMonitor\Data\Topics::all() as $topic)
+            {
+                $notifier = Notifiers::forTopic($topic);
+                if ($notifier === NULL)
+                    $silent++;
+                elseif ((int)$notifier['id'] !== (int)Notifiers::fallback()['id'])
+                    $own[$notifier['id']] = $notifier;
+            }
+            $this->add($g, TRUE, 'Об обновлениях тем сообщается получателю '.$named(Notifiers::fallback())
+                .( ! empty($own) ? '; у части тем свой получатель: '.implode(', ', array_map($named, $own)) : '')
+                .($silent > 0 ? '; тем без уведомлений: '.$silent : '').'.');
+        }
+        $kinds = array_keys(array_filter(array('об ошибках' => Settings::on('notifyErrors'), 'о новых версиях' => Settings::on('notifyVersions'),
+            'о запуске' => Settings::on('notifyStart'))));
+        if (empty($kinds))
+            $this->add($g, NULL, 'Системные уведомления выключены.');
+        else
+            $this->add($g, TRUE, 'Системные уведомления ('.implode(', ', $kinds).') получает '.$named(Notifiers::system()).'.');
     }
 }

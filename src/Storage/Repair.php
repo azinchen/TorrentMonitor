@@ -50,7 +50,29 @@ final class Repair
         $d['clients'] = array_values($clients);
         $d['nextClientId'] = max($next, isset($d['nextClientId']) && is_numeric($d['nextClientId']) ? (int)$d['nextClientId'] : 1);
         $d['defaultClient'] = isset($d['defaultClient']) && is_numeric($d['defaultClient']) && isset($clients[(int)$d['defaultClient']]) ? (int)$d['defaultClient'] : NULL;
-        $d['notifications'] = array_filter(self::section(isset($d['notifications']) ? $d['notifications'] : array()), 'is_scalar');
+        // notifiers: a record without a number, a known service or an address cannot be used and is left out
+        $notifiers = array();
+        $next = 1;
+        foreach (self::section(isset($d['notifiers']) ? $d['notifiers'] : array()) as $notifier)
+        {
+            if ( ! is_array($notifier) || ! isset($notifier['id'], $notifier['service'], $notifier['address']) || ! is_numeric($notifier['id']) || (int)$notifier['id'] < 1
+                || ! is_scalar($notifier['service']) || ! in_array((string)$notifier['service'], \TorrentMonitor\Notify\Notifiers::SERVICES, TRUE)
+                || ! is_scalar($notifier['address']) || trim((string)$notifier['address']) === '' || isset($notifiers[(int)$notifier['id']]))
+                continue;
+            $notifier['id'] = (int)$notifier['id'];
+            foreach (array('name', 'service', 'address') as $field)
+                $notifier[$field] = isset($notifier[$field]) && is_scalar($notifier[$field]) ? (string)$notifier[$field] : '';
+            if ($notifier['name'] === '')
+                $notifier['name'] = $notifier['service'].' '.$notifier['id'];
+            $notifiers[$notifier['id']] = $notifier;
+            $next = max($next, $notifier['id'] + 1);
+        }
+        $d['notifiers'] = array_values($notifiers);
+        $d['nextNotifierId'] = max($next, isset($d['nextNotifierId']) && is_numeric($d['nextNotifierId']) ? (int)$d['nextNotifierId'] : 1);
+        foreach (array('defaultNotifier', 'systemNotifier') as $key)
+            $d[$key] = isset($d[$key]) && is_numeric($d[$key]) && isset($notifiers[(int)$d[$key]]) ? (int)$d[$key] : NULL;
+        //the addresses of release candidates before the notifiers: not used any more
+        unset($d['notifications']);
         $d['trackerProxy'] = self::records(isset($d['trackerProxy']) ? $d['trackerProxy'] : array());
         return $d;
     }
@@ -74,7 +96,7 @@ final class Repair
                 $topic['quality'] = 'sd';
             foreach (array('autoRename', 'paused', 'error', 'closed') as $field)
                 $topic[$field] = isset($topic[$field]) && self::truth($topic[$field]);
-            foreach (array('stopAfterDays', 'sonarrSeries', 'client') as $field)
+            foreach (array('stopAfterDays', 'sonarrSeries', 'client', 'notifier') as $field)
                 $topic[$field] = isset($topic[$field]) && is_numeric($topic[$field]) ? (int)$topic[$field] : NULL;
             $topic['sonarrSeasons'] = isset($topic['sonarrSeasons']) && is_array($topic['sonarrSeasons'])
                 ? array_values(array_map('intval', array_filter($topic['sonarrSeasons'], 'is_numeric'))) : array();

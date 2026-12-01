@@ -312,11 +312,55 @@ foreach (rows($pdo, 'credentials') as $row)
         $cookies[$name] = $cookie;
 }
 
-// notification service addresses
-$notifications = array();
+// Notifications. Versions before 4 had two places to send to, each a row of the notifications
+// table chosen in the settings: one for updates, one for errors. They become notifiers (see
+// Notify\Notifiers): the first is the default one, the second the system one; one notifier with
+// both roles if they are the same place. Addresses of services that were not chosen are left behind.
+$targets = array();
 foreach (rows($pdo, 'notifications') as $row)
-    if ((string)$row['address'] !== '')
-        $notifications[(string)$row['id']] = (string)$row['address'];
+    $targets[(string)$row['id']] = array('service' => isset($row['service']) ? (string)$row['service'] : '', 'address' => trim((string)$row['address']));
+$notifierServices = array('E-mail', 'Prowl', 'Pushbullet', 'Pushover', 'Pushall', 'Telegram', 'Gotify');
+$target = function ($setting) use ($settings, $targets, $notifierServices) {
+    $id = isset($settings[$setting]) ? (string)$settings[$setting] : '';
+    if ($id === '' || ! isset($targets[$id]) || $targets[$id]['address'] === '' || ! in_array($targets[$id]['service'], $notifierServices, TRUE))
+        return NULL;
+    return $targets[$id];
+};
+$notifiers = array();
+$defaultNotifier = NULL;
+$systemNotifier = NULL;
+$toUpdates = $target('sendUpdateService');
+$toErrors = $target('sendWarningService');
+if ($toUpdates !== NULL)
+{
+    $notifiers[] = array('id' => 1, 'name' => $toUpdates['service'], 'service' => $toUpdates['service'], 'address' => $toUpdates['address']);
+    $defaultNotifier = 1;
+}
+if ($toErrors !== NULL && $toErrors == $toUpdates)
+    $systemNotifier = 1;
+elseif ($toErrors !== NULL)
+{
+    $systemNotifier = count($notifiers) + 1;
+    $notifiers[] = array('id' => $systemNotifier, 'service' => $toErrors['service'], 'address' => $toErrors['address'],
+        'name' => $toUpdates !== NULL && $toUpdates['service'] == $toErrors['service'] ? $toErrors['service'].' (ошибки)' : $toErrors['service']);
+    //the only notifier would otherwise get the updates of the topics too
+    if ($toUpdates === NULL)
+        $settings['notifyTopics'] = '0';
+}
+// what was told about: updates brought the news of versions with them, errors came on their own
+if (isset($settings['sendUpdate']))
+{
+    if ( ! isset($settings['notifyTopics']))
+        $settings['notifyTopics'] = empty($settings['sendUpdate']) ? '0' : '1';
+    $settings['notifyVersions'] = empty($settings['sendUpdate']) ? '0' : '1';
+}
+if (isset($settings['sendWarning']))
+    $settings['notifyErrors'] = empty($settings['sendWarning']) ? '0' : '1';
+//errors had nowhere to go: they must not start going to where the updates go
+if ($toErrors === NULL && $toUpdates !== NULL)
+    $settings['notifyErrors'] = '0';
+foreach (array('sendUpdate', 'sendUpdateService', 'sendWarning', 'sendWarningService') as $key)
+    unset($settings[$key]);
 
 // topics
 $now = date('Y-m-d H:i:s');
@@ -460,7 +504,10 @@ $files = array(
         'nextClientId'  => count($clients) + 1,
         'defaultClient' => $clients ? 1 : NULL,
         'trackers'      => $trackers,
-        'notifications' => $notifications,
+        'notifiers'       => $notifiers,
+        'nextNotifierId'  => count($notifiers) + 1,
+        'defaultNotifier' => $defaultNotifier,
+        'systemNotifier'  => $systemNotifier,
         'trackerProxy'  => $trackerProxy,
     ),
     'torrents.json' => array(
@@ -493,7 +540,7 @@ say('Будет перенесено:');
 say('  настроек: '.(count($settings) + count($stateSettings)));
 say('  трекеров с учётными данными: '.count($trackers).', сохранённых cookies: '.count($cookies));
 say('  torrent-клиентов: '.count($clients).($clients ? ' ('.$clients[0]['type'].')' : ''));
-say('  адресов уведомлений: '.count($notifications));
+say('  получателей уведомлений: '.count($notifiers).($notifiers ? ' ('.implode(', ', array_column($notifiers, 'name')).')' : ''));
 say('  тем: '.count($topics));
 say('  отслеживаемых пользователей: '.count($users).', найденных у них тем: '.count($buffer));
 say('  ошибок: '.count($warnings).', раздач в очереди к torrent-клиенту: '.count($temp));

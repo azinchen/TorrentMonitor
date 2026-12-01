@@ -13,6 +13,7 @@ use TorrentMonitor\Engine\Lock;
 use TorrentMonitor\Engine\Problems;
 use TorrentMonitor\Messages;
 use TorrentMonitor\Notify\Notifications;
+use TorrentMonitor\Notify\Notifiers;
 use TorrentMonitor\Storage\Migrations;
 use TorrentMonitor\Storage\StorageException;
 use TorrentMonitor\Time;
@@ -146,6 +147,9 @@ final class Api
             //the torrent client the topic is passed to: its own or the default one; NULL - none
             'client' => ($client = Clients::forTopic($t)) !== NULL ? $client['name'] : NULL,
             'clientId' => $client !== NULL ? (int)$client['id'] : NULL,
+            //who is told about the topic's updates: its own notifier or the default one; NULL - nobody
+            'notifier' => ($notifier = Notifiers::forTopic($t)) !== NULL ? $notifier['name'] : NULL,
+            'notifierId' => $notifier !== NULL ? (int)$notifier['id'] : NULL,
         );
     }
 
@@ -157,6 +161,16 @@ final class Api
         if ($topic === NULL)
             self::respond(FALSE, 'Тема не найдена.', NULL, 404);
         self::respond(TRUE, 'OK', self::view($topic));
+    }
+
+    // The "notifier" field of a topic as a request names it: the name or the number of a notifier,
+    // or "none". NULL - there is no such notifier.
+    private static function notifier($which): ?int
+    {
+        if (mb_strtolower(trim((string)$which)) === Notifiers::NONE_NAME)
+            return Notifiers::NONE;
+        $notifier = Notifiers::resolve($which);
+        return $notifier !== NULL ? (int)$notifier['id'] : NULL;
     }
 
     private static function topics(): void
@@ -186,6 +200,14 @@ final class Api
             if ($client === NULL)
                 self::respond(FALSE, 'Нет torrent-клиента «'.trim((string)$b['client']).'». Есть: '.(implode(', ', array_column(Clients::all(), 'name')) ?: 'ни одного').'.', NULL, 422);
             $common['client'] = (int)$client['id'];
+        }
+        //who is told about the updates, by name or number; "none" - nobody; without it the default notifier
+        if (isset($b['notifier']) && trim((string)$b['notifier']) !== '')
+        {
+            $notifier = self::notifier($b['notifier']);
+            if ($notifier === NULL)
+                self::respond(FALSE, 'Нет получателя уведомлений «'.trim((string)$b['notifier']).'». Есть: '.(implode(', ', array_column(Notifiers::all(), 'name')) ?: 'ни одного').'.', NULL, 422);
+            $common['notifier'] = $notifier;
         }
 
         if ($url !== '')
@@ -328,6 +350,18 @@ final class Api
                 : 'В настройках TorrentMonitor не включён torrent-клиент.', NULL, 422);
         }
 
+        //who is told about the updates of the topic added here: ...&notifier=Семья (none - nobody)
+        $notifier = NULL;
+        if (isset($_GET['notifier']) && trim((string)$_GET['notifier']) !== '')
+        {
+            $notifier = self::notifier($_GET['notifier']);
+            if ($notifier === NULL)
+            {
+                Problems::report('api', 'api_notifier_fail');
+                self::respond(FALSE, 'Нет получателя уведомлений «'.trim((string)$_GET['notifier']).'», названного в адресе webhook.', NULL, 422);
+            }
+        }
+
         $title = isset($body['series']['title']) ? (string)$body['series']['title'] : '';
         $category = isset($_GET['category']) ? (string)$_GET['category'] : NULL;
         //Seasons of the grabbed episodes. A season pack is told by the release type if Sonarr sends it
@@ -347,12 +381,12 @@ final class Api
             $pack = count($episodes) > 1 || (bool)preg_match('/(?<![A-Za-z0-9])S\d{1,3}(?![0-9]|\s*\.?\s*E\d)/i', $release);
 
         self::respondAndContinue('Принято.');
-        self::grab($client, $hash, $title, $seriesId, $category, $seasons, $pack);
+        self::grab($client, $hash, $title, $seriesId, $category, $seasons, $pack, $notifier);
         exit;
     }
 
     //$record - the torrent client the release is looked for in
-    private static function grab(array $record, string $hash, string $title, ?int $seriesId, ?string $category, array $seasons = array(), bool $pack = FALSE): void
+    private static function grab(array $record, string $hash, string $title, ?int $seriesId, ?string $category, array $seasons = array(), bool $pack = FALSE, ?int $notifier = NULL): void
     {
         //the torrent may not appear in the client right after the event
         $info = NULL;
@@ -412,12 +446,12 @@ final class Api
         //the torrent's directory and category are saved in the topic: the updated torrent will go to the same place
         $id = Topics::add(array(
             'tracker' => $parsed['tracker'], 'topicId' => $parsed['topicId'], 'name' => $title, 'autoRename' => TRUE,
-            'client' => (int)$record['id'], 'hash' => strtolower($hash), 'path' => $info['path'], 'sonarrSeries' => $seriesId, 'sonarrTitle' => $seriesId !== NULL ? $title : '',
+            'client' => (int)$record['id'], 'notifier' => $notifier, 'hash' => strtolower($hash), 'path' => $info['path'], 'sonarrSeries' => $seriesId, 'sonarrTitle' => $seriesId !== NULL ? $title : '',
             'sonarrSeasons' => $seriesId !== NULL ? $seasons : array(),
             'category' => $category !== NULL && $category !== '' ? $category : $info['category'],
         ));
         Warnings::clear('api');
-        Notifications::info('api', 'Тема «'.($title !== '' ? $title : $info['comment']).'» ('.$info['comment'].') добавлена на мониторинг через Sonarr.');
+        Notifications::info('api', 'Тема «'.($title !== '' ? $title : $info['comment']).'» ('.$info['comment'].') добавлена на мониторинг через Sonarr.', Topics::get($id));
         if ($pack)
             self::replaced($id, strtolower($hash), $seriesId, $seasons);
     }
@@ -441,7 +475,7 @@ final class Api
             Topics::delete($old['id']);
             $name = $old['name'] !== '' ? $old['name'] : 'Тема '.$old['topicId'];
             Notifications::info('api', 'Тема «'.$name.'» ('.$old['tracker'].') удалена: Sonarr загрузил другую раздачу этого сезона.'
-                .($removed ? ' Её раздача удалена из torrent-клиента.' : ''));
+                .($removed ? ' Её раздача удалена из torrent-клиента.' : ''), $old);
         }
     }
 

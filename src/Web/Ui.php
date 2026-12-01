@@ -18,6 +18,7 @@ use TorrentMonitor\Engine\Lock;
 use TorrentMonitor\Engine\Runner;
 use TorrentMonitor\Messages;
 use TorrentMonitor\Notify\Notifications;
+use TorrentMonitor\Notify\Notifiers;
 use TorrentMonitor\Storage\Files;
 use TorrentMonitor\Storage\StorageException;
 use TorrentMonitor\Time;
@@ -37,7 +38,7 @@ final class Ui
     const SETTINGS = array('serverAddress', 'auth', 'rss', 'debug', 'autoUpdate', 'userAgent', 'httpTimeout', 'flaresolverrUrl',
         'proxy', 'proxyAddress', 'proxyType', 'useTorrent',
         'deleteDistribution', 'deleteOldFiles', 'deleteFilesOnRemove', 'stopAfterDays', 'removeOnSeriesDelete', 'sonarrReplaceTopic', 'sonarrReplaceTorrent',
-        'send', 'sendUpdate', 'sendWarning', 'trackerTimezone', 'updateChannel', 'dataFileMode', 'httpConcurrency', 'httpSites', 'journalSize', 'debugKeep');
+        'send', 'notifyTopics', 'notifyErrors', 'notifyVersions', 'notifyStart', 'trackerTimezone', 'updateChannel', 'dataFileMode', 'httpConcurrency', 'httpSites', 'journalSize', 'debugKeep');
 
     private array $in = array();
 
@@ -202,6 +203,8 @@ final class Ui
         $used = array();
         //how many topics name each client as their own (the rest follow the default one)
         $named = array();
+        //how many topics name each notifier as their own
+        $told = array();
         $pending = Pending::all();
         foreach (Topics::all() as $t)
         {
@@ -222,7 +225,12 @@ final class Ui
                 //client - the topic's own torrent client (NULL - the default one); clientId, clientName - the one it is passed to
                 'client' => $t['client'] !== NULL && Clients::get($t['client']) !== NULL ? (int)$t['client'] : NULL,
                 'clientId' => ($client = Clients::forTopic($t)) !== NULL ? (int)$client['id'] : NULL, 'clientName' => $client !== NULL ? $client['name'] : '',
+                //notifier - the topic's own notifier (NULL - the default one, 0 - nobody is told); notifierName - who is told
+                'notifier' => Notifiers::silent($t) ? Notifiers::NONE : ($t['notifier'] !== NULL && Notifiers::get($t['notifier']) !== NULL ? (int)$t['notifier'] : NULL),
+                'notifierName' => ($notifier = Notifiers::forTopic($t)) !== NULL ? $notifier['name'] : '',
             );
+            if ($t['notifier'] !== NULL && ! Notifiers::silent($t))
+                $told[(int)$t['notifier']] = (isset($told[(int)$t['notifier']]) ? $told[(int)$t['notifier']] : 0) + 1;
             if ($client !== NULL)
                 $used[$client['id']] = (isset($used[$client['id']]) ? $used[$client['id']] : 0) + 1;
             if ($t['client'] !== NULL)
@@ -240,6 +248,15 @@ final class Ui
                 'topics' => isset($used[$c['id']]) ? $used[$c['id']] : 0, 'own' => isset($named[(int)$c['id']]) ? $named[(int)$c['id']] : 0,
                 //whether the client can tell what it is doing with its torrents
                 'statuses' => ! in_array($c['type'], array('SynologyDS', 'TorrServer'), TRUE));
+
+        //who gets notifications, and in which role
+        $defaultNotifier = Notifiers::fallback();
+        $systemNotifier = Notifiers::system();
+        $notifierList = array();
+        foreach (Notifiers::all() as $n)
+            $notifierList[] = array('id' => (int)$n['id'], 'name' => $n['name'], 'service' => $n['service'], 'address' => $n['address'],
+                'default' => (int)$defaultNotifier['id'] === (int)$n['id'], 'system' => (int)$systemNotifier['id'] === (int)$n['id'],
+                'own' => isset($told[(int)$n['id']]) ? $told[(int)$n['id']] : 0);
 
         $users = array();
         foreach (Users::all() as $u)
@@ -273,19 +290,13 @@ final class Ui
 
         $shown = array_intersect_key($settings, array_flip(self::SETTINGS));
         $shown['hasApiKey'] = $settings['ApiKey'] !== '';
-        foreach (array('Update' => 'notification', 'Warning' => 'warning') as $what => $type)
-        {
-            $target = Settings::notificationTarget('send'.$what.'Service');
-            $shown['notify'.$what.'Service'] = (string)$target['service'];
-            $shown['notify'.$what.'Address'] = $target['address'];
-        }
 
         $release = Release::latest();
 
         return array(
             'topics' => $topics, 'users' => $users, 'trackers' => $trackers, 'settings' => $shown, 'warnings' => $warnings,
             'categories' => Topics::categories(), 'sonarrTitles' => Topics::sonarrTitles(), 'clientTypes' => array_keys(Clients::CLASSES), 'clients' => $clientList,
-            'services' => array_values(array_unique(array_column(Settings::notificationServices(), 'service'))),
+            'notifiers' => $notifierList, 'services' => Notifiers::SERVICES,
             'timezones' => Time::names(),
             'status' => array(
                 'version' => App::versionLabel(), 'lastRun' => State::lastRun(), 'lastRunUtc' => Time::serverUtc((string)State::lastRun()), 'lastRunSummary' => State::lastRunSummary(), 'running' => Lock::busy(), 'client' => Clients::enabled() ? Clients::fallback()['name'] : NULL,
@@ -315,6 +326,19 @@ final class Ui
                 $this->fail('Такого torrent-клиента нет.');
             else
                 $fields['client'] = (int)$client;
+        }
+        //who is told about the updates: sent by the form of a topic; empty - the default notifier, "none" - nobody
+        if (array_key_exists('notifier', $this->in))
+        {
+            $notifier = $this->in['notifier'];
+            if ($notifier === NULL || $notifier === '')
+                $fields['notifier'] = NULL;
+            elseif ($notifier === Notifiers::NONE_NAME)
+                $fields['notifier'] = Notifiers::NONE;
+            elseif (Notifiers::get($notifier) === NULL)
+                $this->fail('Такого получателя уведомлений нет.');
+            else
+                $fields['notifier'] = (int)$notifier;
         }
         return $fields;
     }
@@ -672,15 +696,6 @@ final class Ui
         if (isset($values['auth']) && $values['auth'] == '1' && (string)Settings::get('password') === '')
             $this->fail('Сначала задайте пароль.');
 
-        foreach (array('Update' => 'notification', 'Warning' => 'warning') as $what => $type)
-        {
-            if ( ! isset($this->in['notify'.$what.'Service']))
-                continue;
-            $id = self::serviceId($this->str('notify'.$what.'Service'), $type);
-            $values['send'.$what.'Service'] = (string)$id;
-            if ($id !== '')
-                Settings::setNotificationAddress($id, $this->str('notify'.$what.'Address'));
-        }
         $channel = Release::channel();
         $before = Settings::all();
         //the files are written with the new access mode at once, this one included
@@ -711,15 +726,6 @@ final class Ui
         return array('message' => $message) + $this->doOverview();
     }
 
-    //notification service number by name and kind ('' - not selected)
-    private static function serviceId(string $service, string $type)
-    {
-        foreach (Settings::notificationServices() as $id => $info)
-            if ($info['service'] == $service && $info['type'] == $type)
-                return $id;
-        return '';
-    }
-
     private function doSettingsPassword(): array
     {
         $password = isset($this->in['password']) ? (string)$this->in['password'] : '';
@@ -748,49 +754,56 @@ final class Ui
         return array('key' => (string)Settings::get('ApiKey'));
     }
 
-    private function doNotifyTest(): array
-    {
-        list($ok, $text) = Notifications::check($this->str('service'), $this->str('address'));
-        if ( ! $ok)
-            $this->fail(self::sentence($text).' Проверьте адрес или ключи.');
-        return array('message' => 'Пробное сообщение отправлено.');
-    }
-
     private static function sentence(string $text): string
     {
         return function_exists('mb_strtoupper') ? mb_strtoupper(mb_substr($text, 0, 1)).mb_substr($text, 1).'.' : ucfirst($text).'.';
     }
 
-    //«Сохранить и проверить» of the notification settings: a test message to every kind that is on
-    private function doNotifyCheck(): array
+    // ---------------------------------------------------------------- notifiers
+
+    // Adds a notifier or changes one. "default" and "system" give it the roles; with "check" a test
+    // message is sent right away: there is no other way to find out whether the address and keys work.
+    private function doNotifierSave(): array
     {
-        if ( ! Settings::on('send'))
-            $this->fail('Уведомления выключены. Включите их и сохраните настройки.');
-        $kinds = array('Update' => 'Об обновлениях', 'Warning' => 'Об ошибках');
-        $lines = array();
-        $failed = FALSE;
-        $done = array();
-        foreach ($kinds as $key => $title)
+        $id = isset($this->in['id']) && $this->in['id'] !== '' && $this->in['id'] !== NULL ? (int)$this->in['id'] : NULL;
+        $saved = Notifiers::save(array('name' => $this->str('name'), 'service' => $this->str('service'), 'address' => $this->str('address')), $id);
+        if (is_string($saved))
+            $this->fail($saved);
+        if ($this->flag('default'))
+            Notifiers::setRole('default', $saved);
+        if ($this->flag('system'))
+            Notifiers::setRole('system', $saved);
+        $after = Notifiers::get($saved);
+        $message = $id === NULL ? 'Получатель уведомлений «'.$after['name'].'» добавлен.' : 'Сохранено.';
+        if ($this->flag('check'))
         {
-            if ( ! Settings::on('send'.$key))
-                continue;
-            $target = Settings::notificationTarget('send'.$key.'Service');
-            $service = (string)$target['service'];
-            $address = (string)$target['address'];
-            //both kinds going to one place get one message
-            $same = $service.'|'.$address;
-            if ( ! isset($done[$same]))
-                $done[$same] = Notifications::check($service, $address);
-            list($ok, $text) = $done[$same];
-            $failed = $failed || ! $ok;
-            $lines[] = $title.($service !== '' ? ' ('.$service.')' : '').': '.$text.'.';
+            list($ok, $text) = Notifications::check($after['service'], $after['address']);
+            Journal::add('service', 'Получатель уведомлений «'.$after['name'].'» проверен (интерфейс): '.$text);
+            if ( ! $ok)
+                return array('message' => $message.' Но пробное сообщение не прошло: '.$text.'. Проверьте адрес или ключи.', 'failed' => TRUE, 'saved' => $saved) + $this->doOverview();
+            $message .= ' '.self::sentence($text);
         }
-        if (empty($lines))
-            $this->fail('Не отмечено, о чём уведомлять: об обновлениях или об ошибках.');
-        Journal::add('service', 'Уведомления проверены. '.implode(' ', $lines));
-        if ($failed)
-            $this->fail(implode(' ', $lines));
-        return array('message' => implode(' ', $lines));
+        return array('message' => $message, 'saved' => $saved) + $this->doOverview();
+    }
+
+    //gives a notifier a role: default (topics that name none) or system (errors, versions, the start)
+    private function doNotifierRole(): array
+    {
+        $role = $this->str('role');
+        if ( ! Notifiers::setRole($role, isset($this->in['id']) ? $this->in['id'] : NULL))
+            $this->fail('Такого получателя уведомлений нет.');
+        return array('message' => $role == 'default' ? 'Основной получатель уведомлений изменён.' : 'Получатель системных уведомлений изменён.') + $this->doOverview();
+    }
+
+    //removes a notifier; the topics that named it follow the default one
+    private function doNotifierDelete(): array
+    {
+        $notifier = Notifiers::get(isset($this->in['id']) ? $this->in['id'] : NULL);
+        if ($notifier === NULL)
+            $this->fail('Такого получателя уведомлений нет.');
+        $moved = (int)Notifiers::delete($notifier['id']);
+        return array('message' => 'Получатель уведомлений «'.$notifier['name'].'» удалён.'
+            .($moved > 0 ? ' Тем, которые перешли к основному получателю: '.$moved.'.' : '')) + $this->doOverview();
     }
 
     // What one torrent client says about the torrents of the topics passed to it: for the page of

@@ -38,13 +38,16 @@ final class ServicesLiveTest extends TestCase
         );
     }
 
-    // saves the address for error notifications and presses «Сохранить и проверить»
+    // saves a notifier with this address and presses «Сохранить и проверить»
     private function check($service, $address)
     {
-        $saved = Env::ui('settings.save', array('send' => true, 'sendUpdate' => false, 'sendWarning' => true,
-            'notifyWarningService' => $service, 'notifyWarningAddress' => $address))['json'];
-        $this->assertTrue($saved['ok'], 'the settings were saved');
-        return Env::ui('notify.check')['json'];
+        $id = null;
+        foreach (Env::ui('overview')['json']['notifiers'] as $n)
+            if ($n['name'] == 'Проверка')
+                $id = $n['id'];
+        $saved = Env::ui('notifier.save', array('id' => $id, 'name' => 'Проверка', 'service' => $service, 'address' => $address, 'check' => true))['json'];
+        //an address that cannot be saved at all is a refusal too
+        return array('ok' => $saved['ok'] && empty($saved['failed']), 'message' => $saved['message']);
     }
 
     // Made-up keys: needs no secrets. The real service must refuse them, and its own answer must
@@ -56,7 +59,7 @@ final class ServicesLiveTest extends TestCase
             $this->markTestSkipped($service.' has no public server to refuse a made-up key: the integration tests cover it');
         $refused = $this->check($service, $fake);
         $this->assertFalse($refused['ok'], $service.' reported success with a made-up key');
-        $this->assertStringStartsWith('Об ошибках ('.$service.'): сервис не принял сообщение — ', $refused['message']);
+        $this->assertStringContainsString('пробное сообщение не прошло: сервис не принял сообщение — ', $refused['message']);
         $this->assertMatchesRegularExpression($answer, $refused['message']);
 
         // an address that lacks a part is not sent anywhere
@@ -80,7 +83,7 @@ final class ServicesLiveTest extends TestCase
 
         $sent = $this->check($service, implode(';', $values));
         $this->assertTrue($sent['ok'], Scrubber::scrub(json_encode($sent, JSON_UNESCAPED_UNICODE), $hide));
-        $this->assertSame('Об ошибках ('.$service.'): сообщение отправлено.', $sent['message']);
+        $this->assertStringContainsString('Сообщение отправлено.', $sent['message']);
 
         // the last value is the key or the chat: spoiled, it must be reported as a failure with a reason
         $values[count($values) - 1] = 'wrong'.substr(md5($values[count($values) - 1]), 0, 12);

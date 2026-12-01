@@ -42,6 +42,27 @@ final class SonarrWebhookTest extends IntegrationTestCase
         $this->assertNoWarnings();
     }
 
+    // ...&notifier=NAME: who is told about the updates of the topics this Sonarr adds
+    public function testWebhookNamesTheNotifierOfTheTopic()
+    {
+        $add = function ($name) { return Env::ui('notifier.save', array('name' => $name, 'service' => 'Gotify', 'address' => 'http://127.0.0.1:9;token'))['json']['saved']; };
+        $add('Все');
+        $family = $add('Семья');
+
+        $refused = $this->grab($this->torrentFromSonarr(611), '&notifier=Nobody', false);
+        $this->assertSame(422, $refused['status']);
+        $this->assertStringContainsString('Нет получателя уведомлений «Nobody»', $refused['json']['message']);
+        $this->assertSame(array('api:api_notifier_fail'), AppState::warningReasons());
+        $this->assertCount(0, AppState::topics());
+
+        $this->assertTrue($this->grab($this->torrentFromSonarr(612), '&notifier='.rawurlencode('семья'))['json']['ok']);
+        $this->assertSame($family, AppState::topics()[0]['notifier']);
+        $this->assertTrue($this->grab($this->torrentFromSonarr(613), '&notifier=none')['json']['ok']);
+        $this->assertSame(0, AppState::topics()[1]['notifier'], 'nobody is told about this topic');
+        $this->assertTrue($this->grab($this->torrentFromSonarr(614))['json']['ok']);
+        $this->assertNull(AppState::topics()[2]['notifier'], 'the default notifier');
+    }
+
     public function testGrabStartsTrackingTheTopic()
     {
         $hash = $this->torrentFromSonarr(601);

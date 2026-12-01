@@ -36,7 +36,7 @@ final class Topics
     // fields added after the topic was saved get their default values
     private static function complete(array $topic): array
     {
-        return $topic + array('sonarrSeasons' => array(), 'sonarrTitle' => '', 'client' => NULL);
+        return $topic + array('sonarrSeasons' => array(), 'sonarrTitle' => '', 'client' => NULL, 'notifier' => NULL);
     }
 
     public static function get($id): ?array
@@ -93,6 +93,9 @@ final class Topics
             'error' => FALSE, 'closed' => FALSE, 'stopAfterDays' => NULL, 'sonarrSeries' => NULL, 'sonarrTitle' => '', 'sonarrSeasons' => array(),
             // id of the torrent client the topic is passed to (see Client\Clients); NULL - the default one
             'client' => NULL,
+            // who is told about the topic's updates (see Notify\Notifiers): the id of a notifier,
+            // NULL - the default one, 0 - nobody
+            'notifier' => NULL,
             'addedAt' => self::now(), 'lastActivityAt' => '',
         );
     }

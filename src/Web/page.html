@@ -207,6 +207,8 @@
                         <span class="tag" x-show="t.stopped && !t.paused" title="Тема давно не обновлялась">проверка прекращена</span>
                         <span class="tag tag--warn" x-show="t.waiting">ждёт torrent-клиент</span>
                         <span class="tag" x-show="clients.length > 1 && t.clientName" :title="'Torrent-клиент темы' + (t.client === null ? ': основной' : '')" x-text="t.clientName"></span>
+                        <span class="tag" x-show="t.notifier !== null" :title="t.notifier === 0 ? 'Об обновлениях этой темы не сообщается' : 'Получатель уведомлений темы'"
+                            x-text="t.notifier === 0 ? 'без уведомлений' : t.notifierName"></span>
                         <template x-if="clientTag(t)">
                             <span class="tag tag--client" :class="clientTag(t).kind ? 'tag--' + clientTag(t).kind : ''" :title="clientTag(t).title"
                                 x-text="compact && expanded !== t.id ? clientTag(t).short : clientTag(t).text"></span>
@@ -479,32 +481,63 @@
         </form>
     </div>
 
-    <form class="card" @submit.prevent="saveSettings()">
+    <div class="card">
         <h2>Уведомления</h2>
-        <label class="check"><input type="checkbox" x-model="settingsForm.send"> Отправлять уведомления</label>
-        <div x-show="settingsForm.send">
-            <template x-for="n in [{ key: 'Update', title: 'Об обновлениях раздач и новых версиях' }, { key: 'Warning', title: 'Об ошибках' }]" :key="n.key">
-                <fieldset>
-                    <label class="check"><input type="checkbox" x-model="settingsForm['send' + n.key]"> <span x-text="n.title"></span></label>
-                    <div x-show="settingsForm['send' + n.key]">
-                        <label class="field"><span>Сервис</span>
-                            <select x-model="settingsForm['notify' + n.key + 'Service']">
-                                <option value="" disabled>Выберите сервис</option>
-                                <template x-for="s in services" :key="s"><option x-text="s" :selected="s == settingsForm['notify' + n.key + 'Service']"></option></template>
-                            </select></label>
-                        <label class="field"><span>Адрес или ключи</span>
-                            <input type="text" x-model="settingsForm['notify' + n.key + 'Address']" autocomplete="off">
-                            <small x-text="addressHint(settingsForm['notify' + n.key + 'Service'])"></small></label>
-                    </div>
-                </fieldset>
+        <form @submit.prevent="saveSettings()">
+            <label class="check"><input type="checkbox" x-model="settingsForm.send" @change="saveSettings()"> Отправлять уведомления</label>
+        </form>
+        <p class="muted" x-show="!notifiers.length">Получателей пока нет: уведомления не отправляются. Добавьте получателя — их может быть сколько угодно,
+            в том числе несколько в одном сервисе.</p>
+        <p class="muted small" x-show="notifiers.length">Основной получатель узнаёт об обновлениях тем, у которых получатель не выбран.
+            Системный — об ошибках, новых версиях и запуске TorrentMonitor. У темы получатель выбирается в её форме.</p>
+
+        <div class="trackers">
+            <template x-for="n in notifiers" :key="n.id">
+                <div class="tracker" :class="openNotifier === n.id ? 'tracker--open' : ''">
+                    <button type="button" class="tracker__head" @click="openNotifier === n.id ? openNotifier = null : editNotifier(n)">
+                        <span class="tracker__name" x-text="n.name"></span>
+                        <span class="muted" x-text="n.service + (n.own ? ' · своих тем: ' + n.own : '')"></span>
+                        <span class="tag tag--good" x-show="n.default">основной</span>
+                        <span class="tag tag--good" x-show="n.system">системный</span>
+                    </button>
+                </div>
             </template>
         </div>
-        <div class="actions">
-            <button class="btn btn--primary" :disabled="!!busy">Сохранить</button>
-            <button type="button" class="btn" x-show="settingsForm.send" @click="testNotifications()" :disabled="!!busy" x-text="busy == 'notify.check' ? 'Проверяю…' : 'Сохранить и проверить'"></button>
-        </div>
-        <p class="muted small" x-show="settingsForm.send">Проверка отправляет пробное сообщение по каждому включённому виду уведомлений: другого способа узнать, что адрес и ключи подходят, у сервисов нет.</p>
-    </form>
+
+        <form class="tracker__form" x-show="openNotifier !== null" @submit.prevent="saveNotifier(false)">
+            <h3 x-text="openNotifier === 0 ? 'Новый получатель уведомлений' : 'Получатель «' + (notifierForm.was || '') + '»'"></h3>
+            <label class="field"><span>Сервис</span>
+                <select x-model="notifierForm.service" @change="notifierServiceChanged()" required>
+                    <template x-for="s in services" :key="s"><option x-text="s" :selected="s == notifierForm.service"></option></template>
+                </select></label>
+            <label class="field"><span>Название</span>
+                <input type="text" x-model="notifierForm.name" required maxlength="60" @input="notifierForm.named = true">
+                <small>Как получатель называется в форме темы, в журнале, в REST API и в адресе webhook Sonarr. Названия не повторяются.</small></label>
+            <label class="field"><span>Адрес или ключи</span>
+                <input type="text" x-model="notifierForm.address" autocomplete="off" required>
+                <small x-text="addressHint(notifierForm.service)"></small></label>
+            <label class="check" x-show="!notifierForm.default && notifiers.length > (openNotifier === 0 ? 0 : 1)"><input type="checkbox" x-model="notifierForm.makeDefault"> Сделать основным: для тем, у которых получатель не выбран</label>
+            <label class="check" x-show="!notifierForm.system && notifiers.length > (openNotifier === 0 ? 0 : 1)"><input type="checkbox" x-model="notifierForm.makeSystem"> Сделать системным: ошибки, новые версии, запуск</label>
+            <div class="actions">
+                <button class="btn btn--primary" :disabled="!!busy">Сохранить</button>
+                <button type="button" class="btn" @click="saveNotifier(true)" :disabled="!!busy" x-text="busy == 'notifier.save' ? 'Проверяю…' : 'Сохранить и проверить'"></button>
+                <button type="button" class="btn btn--danger" x-show="openNotifier !== 0" @click="deleteNotifier()" :disabled="!!busy">Удалить получателя</button>
+                <button type="button" class="btn" @click="openNotifier = null">Отмена</button>
+            </div>
+            <p class="muted small">Проверка отправляет пробное сообщение: другого способа узнать, что адрес и ключи подходят, у сервисов нет.</p>
+        </form>
+        <p x-show="openNotifier === null"><button type="button" class="btn" @click="newNotifier()">Добавить получателя</button></p>
+
+        <form @submit.prevent="saveSettings()" x-show="settingsForm.send">
+            <h3>О чём сообщать</h3>
+            <label class="check"><input type="checkbox" x-model="settingsForm.notifyTopics"> Об обновлениях тем — получателю темы или основному</label>
+            <label class="check"><input type="checkbox" x-model="settingsForm.notifyErrors"> Об ошибках — системному</label>
+            <label class="check"><input type="checkbox" x-model="settingsForm.notifyVersions"> О новых версиях TorrentMonitor — системному</label>
+            <label class="check"><input type="checkbox" x-model="settingsForm.notifyStart"> О запуске TorrentMonitor — системному</label>
+            <p class="muted small">О запуске сообщает первая проверка после запуска сервера или контейнера. Работает на Linux.</p>
+            <div class="actions"><button class="btn btn--primary" :disabled="!!busy">Сохранить</button></div>
+        </form>
+    </div>
 
     <form class="card" @submit.prevent="saveSettings()">
         <h2>Сеть</h2>
@@ -687,6 +720,12 @@
                 <select x-model="topicForm.client">
                     <option value="" x-text="'Основной' + (defaultClient ? ' (' + defaultClient.name + ')' : '')"></option>
                     <template x-for="c in clients" :key="c.id"><option :value="String(c.id)" x-text="c.name" :selected="String(c.id) === topicForm.client"></option></template>
+                </select></label>
+            <label class="field" x-show="notifiers.length"><span>Уведомления об обновлениях</span>
+                <select x-model="topicForm.notifier">
+                    <option value="" x-text="'Основной получатель' + (defaultNotifier ? ' (' + defaultNotifier.name + ')' : '')"></option>
+                    <template x-for="n in notifiers" :key="n.id"><option :value="String(n.id)" x-text="n.name" :selected="String(n.id) === topicForm.notifier"></option></template>
+                    <option value="none" :selected="topicForm.notifier === 'none'">Не уведомлять</option>
                 </select></label>
             <div x-show="topicMoves">
                 <p class="muted small">Тема уже передана другому клиенту. Раздача будет передана новому из сохранённого torrent-файла.</p>

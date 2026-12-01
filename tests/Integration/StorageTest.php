@@ -98,7 +98,8 @@ final class StorageTest extends IntegrationTestCase
         $config['settings']['rss'] = 1;                             // a number where text belongs
         $config['trackers']['kinozal.me'] = 'oops';
         $config['trackers']['rutracker.org']['login'] = array('a');
-        $config['notifications'] = 'oops';
+        $config['notifiers'] = 'oops';
+        $config['defaultNotifier'] = array(1);
         file_put_contents($this->dataFile('config.json'), json_encode($config));
 
         $state = json_decode(file_get_contents($this->dataFile('state.json')), true);

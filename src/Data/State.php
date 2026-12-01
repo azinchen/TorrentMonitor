@@ -99,6 +99,23 @@ final class State implements ClearanceStore
             Journal::add('service', $line);
     }
 
+    // The start of the server or the container that was seen last (see Engine\Start); '' - none yet
+    public static function startId(): string
+    {
+        $state = Files::state()->read();
+        return isset($state['startId']) && is_string($state['startId']) ? $state['startId'] : '';
+    }
+
+    public static function setStartId(string $id): void
+    {
+        Files::state()->update(function (&$data) use ($id) {
+            if (isset($data['startId']) && $data['startId'] === $id)
+                return FALSE;
+            $data['startId'] = $id;
+            return TRUE;
+        });
+    }
+
     // The update channel was changed and its version is not installed yet: until then a lower
     // version of the new channel is installed too
     public static function channelChanged(): bool

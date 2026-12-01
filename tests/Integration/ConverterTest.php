@@ -140,7 +140,10 @@ final class ConverterTest extends IntegrationTestCase
         $this->assertSame(array('login' => 'Вася', 'password' => 'plain-pass', 'passkey' => 'plain-passkey'), $config['trackers']['baibako.tv']);
         $this->assertArrayNotHasKey('kinozal.me', $config['trackers'], 'trackers without a login are not written');
         $this->assertArrayNotHasKey('rutor.is', $config['trackers'], 'trackers that need no login are not written');
-        $this->assertSame(array('11' => '123456:telegram-token'), $config['notifications']);
+        $this->assertSame(array(array('id' => 1, 'name' => 'Telegram', 'service' => 'Telegram', 'address' => '123456:telegram-token')), $config['notifiers']);
+        $this->assertSame(array(1, null, 2), array($config['defaultNotifier'], $config['systemNotifier'], $config['nextNotifierId']));
+        $this->assertArrayNotHasKey('sendUpdateService', $config['settings']);
+        $this->assertSame('0', $config['settings']['notifyErrors'], 'errors had nowhere to go: they do not start going to where the updates go');
 
         $torrents = $this->converted('torrents.json');
         $this->assertSame(13, $torrents['nextId'], 'new topics continue the old numbering');
@@ -185,6 +188,9 @@ final class ConverterTest extends IntegrationTestCase
         $run('UPDATE settings SET '.$n('val').' = ? WHERE '.$n('key').' = ?', array('http://app/', 'serverAddress'));
         $run('UPDATE settings SET '.$n('val').' = ? WHERE '.$n('key').' = ?', array('11', 'sendUpdateService'));
         $run('UPDATE notifications SET address = ? WHERE id = ?', array('123456:telegram-token', 11));
+        //errors went to the same place as updates: one notifier with both roles
+        $run('UPDATE settings SET '.$n('val').' = ? WHERE '.$n('key').' = ?', array('12', 'sendWarningService'));
+        $run('UPDATE notifications SET address = ? WHERE id = ?', array('123456:telegram-token', 12));
         $run('UPDATE credentials SET log = ?, pass = ? WHERE tracker = ?', array(Env::TRACKER_USER, Env::TRACKER_PASS, 'rutracker.org'));
         $run('UPDATE credentials SET log = ?, pass = ? WHERE tracker = ?', array('old-name-user', 'old-name-pass', 'rutor.info'));
         $topic = 'INSERT INTO torrent (id, tracker, name, hd, path, torrent_id, ep, '.$n('timestamp').', auto_update, hash, script, pause, error, closed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)';
@@ -209,7 +215,9 @@ final class ConverterTest extends IntegrationTestCase
         $this->assertArrayNotHasKey('userAgent', $config['settings'], 'a setting this version did not have takes its default later');
         $this->assertSame(array('login' => 'old-name-user', 'password' => 'old-name-pass', 'passkey' => ''), $config['trackers']['rutor.is']);
         $this->assertArrayNotHasKey('rutor.info', $config['trackers']);
-        $this->assertSame(array('11' => '123456:telegram-token'), $config['notifications']);
+        $this->assertSame(array(array('id' => 1, 'name' => 'Telegram', 'service' => 'Telegram', 'address' => '123456:telegram-token')), $config['notifiers']);
+        $this->assertSame(array(1, 1, 2), array($config['defaultNotifier'], $config['systemNotifier'], $config['nextNotifierId']));
+        $this->assertArrayNotHasKey('sendWarningService', $config['settings']);
 
         $torrents = $this->converted('torrents.json');
         $this->assertSame(array('rutracker.org', 'rutor.is', 'tfile.cc', 'baibako.tv'), array_column($torrents['torrents'], 'tracker'));
