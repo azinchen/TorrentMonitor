@@ -24,6 +24,7 @@ function default_state()
             'beta'    => '',             // version of a pre-release ('' = there is none)
             'older'   => array(),        // more releases: version => notes; a version with a suffix is a pre-release
             'commit'  => '',             // newest commit of the main branch ('' = the branch cannot be read)
+            'branch'  => '',             // the only branch the repository has ('' = any name is answered)
             'base'    => '',             // version number inside the archive of that commit ('' = same as 'version')
         ),
         'rutracker' => array(
@@ -368,6 +369,9 @@ if (preg_match('#^/github/repos/[^/]+/[^/]+/commits/[^/]+$#', $path))
     $gh = $state['github'];
     if ($gh['mode'] == '500' || $gh['commit'] === '')
         return send(500, 'Server Error');
+    // what GitHub answers for a branch that is not there, a renamed one included
+    if ( ! empty($gh['branch']) && basename($path) != $gh['branch'])
+        return send_json(array('message' => 'No commit found for SHA: '.basename($path), 'status' => '422'), 422);
     return send_json(array('sha' => $gh['commit'], 'html_url' => 'http://'.$_SERVER['HTTP_HOST'].'/github/commit/'.$gh['commit'],
         'commit' => array('message' => "Последнее изменение\n\nподробности")));
 }
