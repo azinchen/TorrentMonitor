@@ -71,11 +71,13 @@ class Release
         return Settings::on('autoUpdate') && in_array($channel, array('beta', 'dev'), TRUE) ? $channel : 'stable';
     }
 
-    // Branch the dev channel follows; can be overridden in config.php: Config::write('update.branch', 'main');
-    private static function branch()
+    // Branches the dev channel follows, in the order they are tried. The main branch of the
+    // repository is being renamed from master to main: whichever of the two exists is used.
+    // One branch can be named in config.php: Config::write('update.branch', 'main');
+    private static function branches()
     {
         $branch = \Config::read('update.branch');
-        return ! empty($branch) ? $branch : 'master';
+        return ! empty($branch) ? array(strval($branch)) : array('main', 'master');
     }
 
     // Commit of the installed copy, if it was installed from the dev channel ('' for a release)
@@ -181,7 +183,14 @@ class Release
     private static function head()
     {
         $repo = self::apiUrl().'/repos/'.self::repo();
-        $response = self::request($repo.'/commits/'.rawurlencode(self::branch()));
+        foreach (self::branches() as $branch)
+        {
+            $response = self::request($repo.'/commits/'.rawurlencode($branch));
+            // GitHub answers 422 (or 404) for a branch that does not exist: the next one is tried.
+            // Any other answer is final: a failure of GitHub is not a reason to ask twice.
+            if ($response['code'] != 422 && $response['code'] != 404)
+                break;
+        }
         $data = $response['code'] == 200 ? json_decode($response['body'], TRUE) : NULL;
         if ( ! is_array($data) || empty($data['sha']) || ! preg_match('/^[0-9a-f]{7,64}$/', strval($data['sha'])))
             return FALSE;
