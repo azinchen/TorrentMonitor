@@ -369,7 +369,7 @@ if (preg_match('#^/github/repos/[^/]+/[^/]+/commits/[^/]+$#', $path))
     $gh = $state['github'];
     if ($gh['mode'] == '500' || $gh['commit'] === '')
         return send(500, 'Server Error');
-    // what GitHub answers for a branch that is not there, a renamed one included
+    // what GitHub answers for a branch that is not there
     if ( ! empty($gh['branch']) && basename($path) != $gh['branch'])
         return send_json(array('message' => 'No commit found for SHA: '.basename($path), 'status' => '422'), 422);
     return send_json(array('sha' => $gh['commit'], 'html_url' => 'http://'.$_SERVER['HTTP_HOST'].'/github/commit/'.$gh['commit'],

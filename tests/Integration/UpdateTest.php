@@ -226,21 +226,14 @@ final class UpdateTest extends IntegrationTestCase
         $this->assertStringNotContainsString('подробности', $update['notes'], 'only the first line of a commit');
     }
 
-    // The main branch of the repository is renamed from master to main: GitHub does not answer
-    // for the old name any more, and a copy must find the commits under either name
-    public function testDevChannelFindsTheMainBranchUnderEitherName()
+    // The fake GitHub has one branch here and answers 422 for any other name, as the real one does
+    public function testDevChannelFollowsTheMainBranch()
     {
-        $sha = str_repeat('a1', 20);
-        foreach (array('master' => array('/commits/main', '/commits/master'), 'main' => array('/commits/main')) as $branch => $asked)
-        {
-            Env::fake(array('github' => array('mode' => 'ok', 'version' => AppState::version(), 'commit' => $sha, 'branch' => $branch)));
-            $this->channel('dev');
-            Env::ui('update.check');
-            $this->assertSame('dev a1a1a1a', $this->offered(), "the repository has only $branch");
-            $paths = array_map(function ($row) { return strstr($row['path'], '/commits/'); },
-                array_slice(Env::fakeRequests('/commits/'), -count($asked)));
-            $this->assertSame($asked, $paths, "the repository has only $branch");
-        }
+        Env::fake(array('github' => array('mode' => 'ok', 'version' => AppState::version(), 'commit' => str_repeat('a1', 20), 'branch' => 'main')));
+        $this->channel('dev');
+        $this->assertSame('dev a1a1a1a', $this->offered());
+        $asked = Env::fakeRequests('/commits/');
+        $this->assertStringEndsWith('/commits/main', end($asked)['path']);
     }
 
     public function testChangingTheChannelInstallsItsVersionEvenIfLower()

@@ -133,18 +133,17 @@ if [[ $publish -eq 0 ]]; then
     exit 0
 fi
 
-# The main branch is being renamed from master to main: a release is published from either
 branch=$(git rev-parse --abbrev-ref HEAD)
-[[ "$branch" == "main" || "$branch" == "master" ]] || fail "releases are published from main, current branch is $branch"
+[[ "$branch" == "main" ]] || fail "releases are published from main, current branch is $branch"
 # a connection to GitHub over SSH sometimes stalls: give up after a minute and try again
 fetched=0
 for attempt in 1 2 3; do
-    if timeout 60 git fetch --quiet origin "$branch"; then fetched=1; break; fi
+    if timeout 60 git fetch --quiet origin main; then fetched=1; break; fi
     echo "fetch attempt $attempt failed, retrying"
 done
-[[ $fetched -eq 1 ]] || fail "cannot fetch origin/$branch"
+[[ $fetched -eq 1 ]] || fail "cannot fetch origin/main"
 head=$(git rev-parse HEAD)
-[[ "$head" == "$(git rev-parse "origin/$branch")" ]] || fail "local $branch differs from origin/$branch"
+[[ "$head" == "$(git rev-parse origin/main)" ]] || fail "local main differs from origin/main"
 
 # always release into the repository behind "origin", never into the upstream of a fork
 repo=$(repository)
