@@ -4,4 +4,3 @@
 /.gitignore     export-ignore
 /.claude        export-ignore
 /wiki           export-ignore
-/tests          export-ignore

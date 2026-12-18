@@ -11,7 +11,7 @@ publish a description that breaks them: it starts with a summary sentence,
 every change ends with its pull request or commit, the section "Что нужно
 сделать" is not there just to say "nothing", and nothing the program cannot
 show is used. "tools/release.sh --check"
-checks every section; "tests/run.sh lint" (and so "tests/run.sh all") runs it.
+checks every section; the tests run it for every commit.
 
 Who reads it: mostly a TorrentMonitor user, inside the program - the block
 "Доступна версия" on the Состояние page shows the description. So:
