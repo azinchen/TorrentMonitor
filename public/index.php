@@ -54,7 +54,8 @@ elseif ($path == '/' || $path == '/index.php')
     //an old script with a new page. The version number alone is not enough: a copy installed from
     //the version in development keeps its number from one change to the next.
     $changed = 0;
-    foreach ((array)glob(__DIR__.'/assets/{*,vendor/*}', GLOB_BRACE) as $asset)
+    //(two lists, not one pattern with braces: PHP has no GLOB_BRACE on systems with musl, such as Alpine)
+    foreach (array_merge((array)glob(__DIR__.'/assets/*'), (array)glob(__DIR__.'/assets/vendor/*')) as $asset)
         $changed = max($changed, (int)@filemtime($asset));
     echo str_replace('{{version}}', rawurlencode(App::version().'-'.dechex($changed)), (string)file_get_contents(dirname(__DIR__).'/src/Web/page.html'));
 }
