@@ -16,10 +16,3 @@
 
 # release archives built by tools/release.sh
 /dist/
-
-# test environment secrets and recordings
-/tests/env/secrets/*
-!/tests/env/secrets/*.example
-
-# pinned versions of the outside services of the test stack
-/tests/env/versions.env
