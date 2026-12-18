@@ -2,8 +2,9 @@ name: CI - Live Tests
 
 # Asks the maintainer's own test server to run the test suite against a commit.
 # Nothing is tested here: the suite needs real torrent clients, Sonarr and real tracker sites, so it runs
-# on the maintainer's hardware and reports back as two commit statuses: "live-tests/offline" (lint, unit
-# and integration tests) and "live-tests/real" (real sites and applications).
+# on the maintainer's hardware and reports back as the commit status "live-tests/offline" (lint, unit and
+# integration tests). The part with real sites and applications runs every night and on request ("real"
+# below) and reports as "live-tests/real".
 #
 # Needs the repository secrets WOODPECKER_URL and WOODPECKER_TOKEN (also under Dependabot
 # secrets, to cover its pull requests). Without them - in a fork, for example - the job does
@@ -30,7 +31,7 @@ on:
         required: true
         default: main
       suite:
-        description: "What to run (default: offline and real; nightly: what runs every night)"
+        description: "What to run (default: offline; real: real sites; nightly: what runs every night)"
         type: choice
         options: [ default, offline, real, nightly ]
         default: default
@@ -137,9 +138,9 @@ jobs:
           elif [ -n "$MANUAL" ]; then
             echo "::error::The live test server did not accept the request; '$MANUAL_REF' was not tested."; exit 1
           elif [ -n "$PR" ] && [ "$HEAD_REF" != main ] && request "$HEAD_REF"; then
-            echo "Live tests started for $SHA with the tests branch '$HEAD_REF'; the results arrive as the commit statuses live-tests/offline and live-tests/real."
+            echo "Live tests started for $SHA with the tests branch '$HEAD_REF'; the result arrives as the commit status live-tests/offline."
           elif request main --retry 2; then
-            echo "Live tests started for $SHA; the results arrive as the commit statuses live-tests/offline and live-tests/real."
+            echo "Live tests started for $SHA; the result arrives as the commit status live-tests/offline."
           else
             echo "::warning::The live test server did not accept the request; $SHA was not tested."
           fi
