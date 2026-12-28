@@ -56,7 +56,7 @@ final class Health
     private function system(): void
     {
         $g = 'Сервер';
-        $this->add($g, NULL, 'TorrentMonitor '.App::version().', PHP '.PHP_VERSION.'.');
+        $this->add($g, NULL, 'TorrentMonitor '.App::versionLabel().', PHP '.PHP_VERSION.'.');
         $this->add($g, version_compare(PHP_VERSION, '8.0', '>='), 'Нужен PHP 8.0 или новее.');
         $missing = array();
         foreach (array('curl' => 'cURL', 'mbstring' => 'mbstring', 'simplexml' => 'SimpleXML', 'dom' => 'DOM', 'json' => 'JSON') as $ext => $label)
